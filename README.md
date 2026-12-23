@@ -6,7 +6,7 @@
 
   [![Tests](https://img.shields.io/badge/tests-405%20passed-2b50d8?style=flat-square)](src/__tests__)
   [![TypeScript](https://img.shields.io/badge/typescript-strict%205.x-0284c7?style=flat-square)](tsconfig.json)
-  [![Next.js](https://img.shields.io/badge/next.js-16.4%20(App%20Router)-black?style=flat-square)](next.config.ts)
+  [![Next.js](https://img.shields.io/badge/next.js-16.5%20(App%20Router)-black?style=flat-square)](next.config.ts)
   [![Zero Server](https://img.shields.io/badge/privacy-100%25%20client--side-0d9488?style=flat-square)](#privacy--zero-server-architecture)
   [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg?style=flat-square)](LICENSE)
   [![Static Export](https://img.shields.io/badge/build-static%20export-slate?style=flat-square)](next.config.ts)
@@ -107,7 +107,7 @@ DataWise organizes data workflows into eight dedicated workspaces:
 
 | Category | Technology | Version | Purpose |
 |---|---|---|---|
-| **Framework** | [Next.js](https://nextjs.org/) | `16.4.0` | App Router, Static HTML Export (`output: 'export'`) |
+| **Framework** | [Next.js](https://nextjs.org/) | `16.5.3` | App Router, Static HTML Export (`output: 'export'`) |
 | **UI Library** | [React](https://react.dev/) | `19.3.0` | Modern React with concurrent rendering |
 | **Language** | [TypeScript](https://www.typescriptlang.org/) | `5.x` | Strict typing and interface contracts across all modules |
 | **Styling** | [Tailwind CSS](https://tailwindcss.com/) | `v4` | Modern utility-first CSS with CSS theme variables |
