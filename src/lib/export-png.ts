@@ -28,6 +28,23 @@ export function createMockPngBytes(): Uint8Array {
 }
 
 /**
+ * Grafik memakai variabel CSS agar mengikuti tema, tetapi SVG yang berdiri sendiri tidak
+ * punya stylesheet. Hasil unduhan selalu memakai warna terang di atas latar putih
+ * supaya cocok ditempel di dokumen, apa pun tema yang sedang aktif.
+ */
+const LIGHT_CHART_COLORS: Record<string, string> = {
+  '--chart-1': '#2b50d8',
+  '--chart-grid': '#ededed',
+  '--chart-tick': '#525252',
+  '--chart-muted': '#d4d4d4',
+  '--card': '#ffffff',
+};
+
+export function resolveThemeVariables(svg: string): string {
+  return svg.replace(/var\((--[\w-]+)\)/g, (_, name: string) => LIGHT_CHART_COLORS[name] ?? '#171717');
+}
+
+/**
  * Mengonversi elemen SVGSVGElement menjadi file Blob PNG beresolusi tinggi (2x Retina scale)
  * dan secara otomatis memicu pengunduhan file di browser pengguna tanpa melibatkan server.
  */
@@ -51,6 +68,7 @@ export async function exportSvgToPng(
       const clone = svgElement.cloneNode(true) as SVGSVGElement;
       clone.setAttribute('version', '1.1');
       clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      clone.setAttribute('font-family', 'Geist, system-ui, Segoe UI, Arial, sans-serif');
       clone.setAttribute('width', `${width}`);
       clone.setAttribute('height', `${height}`);
 
@@ -62,7 +80,7 @@ export async function exportSvgToPng(
       clone.insertBefore(bgRect, clone.firstChild);
 
       const serializer = new XMLSerializer();
-      const svgString = serializer.serializeToString(clone);
+      const svgString = resolveThemeVariables(serializer.serializeToString(clone));
       const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
       const url = URL.createObjectURL(svgBlob);
 

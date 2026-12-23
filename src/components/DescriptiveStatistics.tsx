@@ -1,26 +1,21 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useId } from 'react';
-import Link from 'next/link';
-import { useDatasetStore } from '@/store/dataset-store';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, ArrowUpDown, Loader2, Sigma, X } from 'lucide-react';
+import { useChartData } from '@/components/charts/useChartData';
+import { EmptyState } from '@/components/common/EmptyState';
+import { PageHeader } from '@/components/common/PageHeader';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Sigma,
-  ArrowUpDown,
-  AlertCircle,
-  BarChart3,
-  X,
-  HelpCircle,
-  Loader2,
-  RefreshCw,
-  Info
-} from 'lucide-react';
+import { formatNumber, formatPercent, formatStatistic, isYearLikeName } from '@/lib/format';
+import { TYPE_STYLES } from '@/lib/type-styles';
 import { workerClient } from '@/lib/worker-client';
-import {
+import { useDatasetStore } from '@/store/dataset-store';
+import type {
+  CategoricalColumnStats,
+  ChartConfig,
+  ColumnDescriptiveStats,
   Dataset,
   NumericColumnStats,
-  CategoricalColumnStats,
   WorkerCalculateDescriptiveStatsSuccessResponse,
 } from '@/types';
 
@@ -30,1016 +25,495 @@ interface DescriptiveStatisticsProps {
   _testState?: Partial<StoreState>;
 }
 
-// Format integer dengan pemisah ribuan
-function formatInteger(val: number | null | undefined): React.ReactNode {
-  if (val === null || val === undefined) {
-    return <span className="text-slate-400 font-mono text-xs">N/A</span>;
-  }
+const NUM = 'font-mono text-xs tabular-nums text-slate-800';
+
+function NotAvailable({ reason = 'Nilai tidak tersedia' }: { reason?: string }) {
   return (
-    <span className="tabular-nums font-mono text-slate-800" title={val.toString()}>
-      {new Intl.NumberFormat('id-ID').format(val)}
+    <span className="font-mono text-xs text-slate-400" title={reason}>
+      N/A
     </span>
   );
 }
 
-// Format continuous float dengan 4 angka desimal, atau N/A jika null
-function formatContinuous(
-  val: number | null | undefined,
-  options?: { isVarianceOrStdDev?: boolean; count?: number }
-): React.ReactNode {
-  if (val === null || val === undefined) {
-    if (options?.isVarianceOrStdDev && (options.count ?? 0) === 1) {
-      return (
+function Count({ value, warn }: { value: number; warn?: boolean }) {
+  return <span className={warn ? 'font-mono text-xs font-medium tabular-nums text-amber-700' : NUM}>{formatNumber(value, 0)}</span>;
+}
+
+/** Up to four decimals on screen, full precision on hover. Years keep their plain form. */
+function Stat({ value, plain, reason }: { value: number | null; plain?: boolean; reason?: string }) {
+  if (value === null || value === undefined) return <NotAvailable reason={reason} />;
+  return (
+    <span className={NUM} title={`Presisi penuh: ${value}`}>
+      {plain && Number.isInteger(value) ? value : formatStatistic(value)}
+    </span>
+  );
+}
+
+interface Metric<S> {
+  id: string;
+  label: string;
+  hint: string;
+  render: (stats: S, column: ColumnDescriptiveStats) => React.ReactNode;
+}
+
+const spread = (key: 'standardDeviation' | 'variance') => {
+  const Spread = (s: NumericColumnStats) => (
+    <Stat value={s[key]} reason={s.count === 1 ? 'Memerlukan minimal 2 observasi non-null' : undefined} />
+  );
+  return Spread;
+};
+const level = (key: 'median' | 'min' | 'max' | 'q1' | 'q3') => {
+  const Level = (s: NumericColumnStats, c: ColumnDescriptiveStats) => <Stat value={s[key]} plain={isYearLikeName(c.columnName)} />;
+  return Level;
+};
+
+const NUMERIC_METRICS: Metric<NumericColumnStats>[] = [
+  { id: 'count', label: 'Jumlah data', hint: 'Jumlah baris yang berisi angka', render: (s) => <Count value={s.count} /> },
+  { id: 'missing', label: 'Kosong', hint: 'Jumlah baris yang kosong atau bukan angka', render: (s) => <Count value={s.missing} warn={s.missing > 0} /> },
+  { id: 'mean', label: 'Rata-rata (Mean)', hint: 'Jumlah semua nilai dibagi banyaknya nilai', render: (s) => <Stat value={s.mean} /> },
+  { id: 'median', label: 'Median', hint: 'Nilai tengah setelah diurutkan', render: level('median') },
+  { id: 'mode', label: 'Modus', hint: 'Nilai yang paling sering muncul', render: (s, c) => <Mode stats={s} plain={isYearLikeName(c.columnName)} /> },
+  { id: 'standardDeviation', label: 'Standar deviasi', hint: 'Seberapa jauh nilai menyebar dari rata-rata (sampel, pembagi N-1)', render: spread('standardDeviation') },
+  { id: 'variance', label: 'Varians', hint: 'Kuadrat standar deviasi (sampel, pembagi N-1)', render: spread('variance') },
+  { id: 'min', label: 'Minimum', hint: 'Nilai terkecil', render: level('min') },
+  { id: 'q1', label: 'Kuartil 1 (25%)', hint: 'Seperempat data berada di bawah nilai ini (interpolasi linear Type-7)', render: level('q1') },
+  { id: 'q3', label: 'Kuartil 3 (75%)', hint: 'Tiga perempat data berada di bawah nilai ini (interpolasi linear Type-7)', render: level('q3') },
+  { id: 'max', label: 'Maksimum', hint: 'Nilai terbesar', render: level('max') },
+  { id: 'iqr', label: 'Rentang antarkuartil (IQR)', hint: 'Kuartil 3 dikurangi kuartil 1', render: (s) => <Stat value={s.iqr} /> },
+  { id: 'sum', label: 'Total', hint: 'Penjumlahan semua nilai', render: (s) => <Stat value={s.sum} /> },
+];
+
+function Mode({ stats, plain }: { stats: NumericColumnStats; plain: boolean }) {
+  if (!stats.mode || stats.mode.length === 0) {
+    return stats.count > 1 ? (
+      <span className="text-xs text-slate-500" title="Semua nilai hanya muncul satu kali">
+        Tidak Ada Modus
+      </span>
+    ) : (
+      <NotAvailable />
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <Stat value={stats.mode[0]} plain={plain} />
+      {stats.mode.length > 1 && (
         <span
-          className="text-slate-400 font-mono text-xs cursor-help inline-flex items-center gap-1"
-          title="Memerlukan minimal 2 observasi non-null"
+          className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600"
+          title={`Sama seringnya: ${stats.mode.slice(0, 12).map(formatStatistic).join(' | ')}${stats.mode.length > 12 ? ' | …' : ''}`}
         >
-          N/A
-          <HelpCircle className="h-3 w-3 text-slate-400 inline" />
+          Multimodal ({stats.mode.length} nilai)
         </span>
-      );
-    }
-    return (
-      <span className="text-slate-400 font-mono text-xs" title="Nilai tidak tersedia">
-        N/A
-      </span>
-    );
-  }
-
-  // Jika nilai benar-benar 0
-  if (val === 0) {
-    return (
-      <span className="tabular-nums font-mono text-slate-800" title="0 (Eksak)">
-        0.0000
-      </span>
-    );
-  }
-
-  return (
-    <span
-      className="tabular-nums font-mono text-slate-800 cursor-help"
-      title={`Presisi penuh: ${val}`}
-    >
-      {val.toFixed(4)}
+      )}
     </span>
-  );
-}
-
-// Format persentase dengan 2 angka desimal
-function formatPercentage(val: number | null | undefined): React.ReactNode {
-  if (val === null || val === undefined) {
-    return <span className="text-slate-400 font-mono text-xs">N/A</span>;
-  }
-  if (val === 0) {
-    return <span className="tabular-nums font-mono text-slate-800">0.00%</span>;
-  }
-  return (
-    <span className="tabular-nums font-mono text-slate-800" title={`${val}%`}>
-      {val.toFixed(2)}%
-    </span>
-  );
-}
-
-// Modal Distribusi Frekuensi Kategorikal
-interface CategoryDistributionModalProps {
-  columnName: string;
-  totalRecords: number;
-  stats: CategoricalColumnStats;
-  onClose: () => void;
-}
-
-function CategoryDistributionModal({
-  columnName,
-  totalRecords,
-  stats,
-  onClose,
-}: CategoryDistributionModalProps) {
-  const modalId = useId();
-
-  // Tangani tombol ESC untuk menutup modal
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-150"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={`${modalId}-title`}
-    >
-      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
-        {/* Header Modal */}
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0 bg-slate-50/50">
-          <div>
-            <h3 id={`${modalId}-title`} className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <BarChart3 className="h-4 w-4 text-[#0f766e]" />
-              Distribusi Frekuensi: <span className="font-mono text-[#0f766e]">{columnName}</span>
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {stats.uniqueCount} nilai unik dari {new Intl.NumberFormat('id-ID').format(stats.count)} observasi valid (total {new Intl.NumberFormat('id-ID').format(totalRecords)} baris)
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e]"
-            aria-label="Tutup modal"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        {/* Isi Modal */}
-        <div className="p-6 overflow-y-auto flex-1">
-          {stats.frequencies.length === 0 ? (
-            <p className="text-sm text-slate-500 text-center py-8">Tidak ada kategori yang tercatat.</p>
-          ) : (
-            <div className="border border-slate-200/80 rounded-xl overflow-hidden">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-50 text-slate-700 font-semibold border-b border-slate-200">
-                  <tr>
-                    <th scope="col" className="py-2.5 px-4 font-semibold">Kategori / Nilai</th>
-                    <th scope="col" className="py-2.5 px-4 font-semibold text-right">Frekuensi</th>
-                    <th scope="col" className="py-2.5 px-4 font-semibold text-right">Proporsi (%)</th>
-                    <th scope="col" className="py-2.5 px-4 font-semibold w-40">Bilah Visual</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {stats.frequencies.map((item, idx) => (
-                    <tr key={`${item.value}-${idx}`} className="hover:bg-teal-50/30 transition-colors">
-                      <td className="py-2.5 px-4 font-medium text-slate-800">
-                        <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-[11px] text-slate-700">
-                          {item.value}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
-                        {new Intl.NumberFormat('id-ID').format(item.count)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700 font-medium">
-                        {formatPercentage(item.percentage)}
-                      </td>
-                      <td className="py-2.5 px-4">
-                        <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
-                          <div
-                            className="bg-[#0f766e] h-2 rounded-full transition-all duration-300"
-                            style={{ width: `${Math.min(100, Math.max(item.percentage, 1))}%` }}
-                          />
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
-        {/* Footer Modal */}
-        <div className="px-6 py-3 border-t border-slate-100 bg-slate-50/50 flex justify-end shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e]"
-          >
-            Tutup
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }
 
 export function DescriptiveStatistics({ _testState }: DescriptiveStatisticsProps) {
   const store = useDatasetStore();
-  const stateToUse = _testState || store;
+  const state = _testState || store;
 
-  const activeDataset = stateToUse.activeDataset as Dataset | null;
-  const descriptiveStats = stateToUse.descriptiveStats;
-  const isProcessing = stateToUse.isProcessing as boolean;
-  const storeError = stateToUse.error as string | null;
+  const activeDataset = state.activeDataset as Dataset | null;
+  const descriptiveStats = state.descriptiveStats;
+  const isProcessing = state.isProcessing as boolean;
+  const storeError = state.error as string | null;
 
-  // Local state untuk kontrol UI
-  const [activeTab, setActiveTab] = useState<'numeric' | 'categorical'>('numeric');
-  const [isTransposed, setIsTransposed] = useState<boolean>(false);
+  const [tab, setTab] = useState<'numeric' | 'categorical'>('numeric');
+  const [transposed, setTransposed] = useState(false);
   const [calcError, setCalcError] = useState<string | null>(null);
-  const [selectedCategoryModal, setSelectedCategoryModal] = useState<{
-    columnName: string;
-    stats: CategoricalColumnStats;
-  } | null>(null);
+  const [opened, setOpened] = useState<ColumnDescriptiveStats | null>(null);
 
-  const activeTaskIdRef = useRef<string | null>(null);
-  const inFlightRef = useRef<boolean>(false);
-
-  // Status perhitungan aktif diderivasi secara murni (mencegah cascading render ESLint error)
+  const taskIdRef = useRef<string | null>(null);
   const isCalculating = Boolean(activeDataset && !descriptiveStats && !storeError && !calcError);
 
-  // Trigger perhitungan Web Worker saat activeDataset berubah atau belum ada statistik
   useEffect(() => {
-    // Jika sedang dalam lingkungan testing dengan state mock khusus, lewati pemanggilan Worker
-    if (_testState) return;
-
-    if (activeDataset && !descriptiveStats && !storeError && !calcError && !inFlightRef.current) {
-      inFlightRef.current = true;
-
-      const { promise, taskId } = workerClient.executeTask('CALCULATE_DESCRIPTIVE_STATS', {
-        datasetId: activeDataset.id,
-        columns: activeDataset.columns,
-        options: { treatWhitespaceAsMissing: true }
+    if (_testState || !activeDataset || descriptiveStats || storeError || calcError || taskIdRef.current) return;
+    const { promise, taskId } = workerClient.executeTask('CALCULATE_DESCRIPTIVE_STATS', {
+      datasetId: activeDataset.id,
+      columns: activeDataset.columns,
+      options: { treatWhitespaceAsMissing: true },
+    });
+    taskIdRef.current = taskId;
+    promise
+      .then((payload) => {
+        const res = payload as WorkerCalculateDescriptiveStatsSuccessResponse['payload'];
+        if (useDatasetStore.getState().activeDataset === activeDataset) store.setDescriptiveStats(res.stats);
+      })
+      .catch((err: Error) => {
+        if (err.message !== 'Task Cancelled') setCalcError(err.message || 'Gagal menghitung statistik deskriptif.');
+      })
+      .finally(() => {
+        if (taskIdRef.current === taskId) taskIdRef.current = null;
       });
-
-      activeTaskIdRef.current = taskId;
-
-      promise
-        .then((payload) => {
-          const res = payload as WorkerCalculateDescriptiveStatsSuccessResponse['payload'];
-          // Hanya simpan jika dataset masih sesuai dengan yang aktif saat ini
-          if (activeDataset.id === res.datasetId) {
-            store.setDescriptiveStats(res.stats);
-          }
-        })
-        .catch((err: Error) => {
-          if (err.message !== 'Task Cancelled') {
-            console.error('Gagal menghitung statistik deskriptif:', err);
-            setCalcError(err.message || 'Gagal menghitung statistik deskriptif.');
-          }
-        })
-        .finally(() => {
-          inFlightRef.current = false;
-          activeTaskIdRef.current = null;
-        });
-    }
   }, [activeDataset, descriptiveStats, storeError, calcError, store, _testState]);
 
-  // Bersihkan tugas aktif jika komponen di-unmount atau dataset ID berubah
-  useEffect(() => {
-    return () => {
-      if (activeTaskIdRef.current) {
-        workerClient.cancelTask(activeTaskIdRef.current);
-        activeTaskIdRef.current = null;
-        inFlightRef.current = false;
+  useEffect(
+    () => () => {
+      if (taskIdRef.current) {
+        workerClient.cancelTask(taskIdRef.current);
+        taskIdRef.current = null;
       }
-    };
-  }, [activeDataset?.id]);
+    },
+    [activeDataset?.id]
+  );
 
   const handleCancel = () => {
-    if (activeTaskIdRef.current) {
-      workerClient.cancelTask(activeTaskIdRef.current);
-      activeTaskIdRef.current = null;
-      inFlightRef.current = false;
-      setCalcError('Perhitungan statistik dibatalkan oleh pengguna.');
-    }
+    if (!taskIdRef.current) return;
+    workerClient.cancelTask(taskIdRef.current);
+    taskIdRef.current = null;
+    setCalcError('Perhitungan dibatalkan.');
   };
 
   const handleRetry = () => {
-    inFlightRef.current = false;
     setCalcError(null);
+    store.clearError();
     store.setDescriptiveStats(null);
   };
 
-  // 1. Error State
+  const smallButton =
+    'h-9 shrink-0 rounded-lg border border-input px-3.5 text-sm font-medium text-slate-800 hover:bg-accent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40';
+
   if (storeError || calcError) {
-    const displayError = calcError || storeError;
     return (
-      <Card className="mb-6 border-l-4 border-l-red-500 shadow-xs">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base font-bold text-slate-900 flex items-center justify-between">
-            <span className="flex items-center gap-2">
-              <AlertCircle className="h-5 w-5 text-red-500" />
-              Kesalahan Statistik Deskriptif
-            </span>
-            <button
-              type="button"
-              onClick={handleRetry}
-              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-lg bg-red-50 text-red-700 hover:bg-red-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Coba Lagi
-            </button>
-          </CardTitle>
-          <CardDescription className="text-red-700 text-xs">
-            {displayError}
-          </CardDescription>
-        </CardHeader>
-      </Card>
+      <div role="alert" className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-rose-200 bg-card p-5">
+        <div className="flex items-start gap-3">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+          <div>
+            <h2 className="text-base font-medium text-slate-900">Kesalahan Statistik Deskriptif</h2>
+            <p className="mt-0.5 text-sm text-slate-600">{calcError || storeError}</p>
+          </div>
+        </div>
+        <button type="button" onClick={handleRetry} className={smallButton}>
+          Coba Lagi
+        </button>
+      </div>
     );
   }
 
-  // 2. Loading State
   if (isCalculating || (isProcessing && !descriptiveStats)) {
     return (
-      <Card className="mb-6 border-l-4 border-l-[#0f766e] shadow-xs">
-        <CardHeader className="pb-3 flex flex-row items-center justify-between">
-          <div>
-            <CardTitle className="text-base font-bold flex items-center gap-2 text-slate-900">
-              <Loader2 className="h-4 w-4 text-[#0f766e] animate-spin" />
-              Menghitung Statistik Deskriptif...
-            </CardTitle>
-            <CardDescription className="text-xs text-slate-500 mt-0.5">
-              Mengevaluasi mean, standar deviasi sampel, kuartil Type-7, modus, dan sebaran frekuensi di Web Worker.
-            </CardDescription>
-          </div>
-          <button
-            type="button"
-            onClick={handleCancel}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e]"
-          >
+      <div className="rounded-xl border border-border bg-card p-5" role="status">
+        <div className="flex items-center justify-between gap-4">
+          <p className="flex items-center gap-2.5 text-sm font-medium text-slate-900">
+            <Loader2 className="h-4 w-4 animate-spin text-brand" />
+            Menghitung Statistik Deskriptif...
+          </p>
+          <button type="button" onClick={handleCancel} className={smallButton}>
             Batal
           </button>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-3 pt-2">
-            <Skeleton className="h-9 w-full rounded-lg" />
-            <Skeleton className="h-10 w-full rounded-lg" />
-            <Skeleton className="h-10 w-full rounded-lg" />
-            <Skeleton className="h-10 w-full rounded-lg" />
-          </div>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  // 3. Empty State (Belum ada dataset aktif)
-  if (!activeDataset) {
-    return (
-      <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-xs">
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-50 text-[#0f766e]">
-              <Sigma className="h-4 w-4 text-[#0f766e]" />
-            </div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Statistik Deskriptif</h1>
-          </div>
-          <span className="flex items-center gap-1.5 text-xs text-slate-500 bg-slate-100 border border-slate-200/60 px-2.5 py-1 rounded-full font-medium">
-            <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-            Belum ada dataset
-            <span className="sr-only">Belum Ada Statistik Deskriptif</span>
-          </span>
         </div>
-        <div className="flex flex-col items-center justify-center py-14 text-center px-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-400 mb-3">
-            <BarChart3 className="h-6 w-6 text-slate-400" />
-          </div>
-          <h4 className="text-sm font-bold text-slate-800 mb-1">
-            Belum Ada Statistik untuk Ditampilkan
-          </h4>
-          <p className="text-xs text-slate-500 max-w-sm leading-relaxed mb-4">
-            Unggah dataset CSV atau Excel untuk menghitung ringkasan statistik numerik dan kategorikal secara komprehensif.
-          </p>
-          <Link
-            href="/"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-[#0f766e] text-white hover:bg-[#0d9488] transition-colors shadow-2xs focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f766e]"
-          >
-            Unggah Dataset di Beranda
-          </Link>
+        <div className="mt-5 space-y-2.5">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <Skeleton key={i} className="h-8 w-full rounded-md" />
+          ))}
         </div>
       </div>
     );
   }
 
-  // Verifikasi apakah descriptiveStats cocok dengan dataset aktif
-  const statsMatch = descriptiveStats && descriptiveStats.datasetId === activeDataset.id;
-  if (!statsMatch) {
-    return null;
+  if (!activeDataset) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Statistik Deskriptif" description="Rata-rata, median, sebaran, dan frekuensi untuk setiap kolom." />
+        <EmptyState
+          title="Belum Ada Statistik untuk Ditampilkan"
+          description="Unggah dataset CSV atau Excel di Beranda untuk melihat ringkasan setiap kolomnya."
+          icon={<Sigma />}
+        />
+      </div>
+    );
   }
 
-  // Pisahkan statistik numerik dan kategorikal
-  const numericColumnStats = descriptiveStats.columnStats.filter((c) => c.numericStats !== undefined);
-  const categoricalColumnStats = descriptiveStats.columnStats.filter((c) => c.categoricalStats !== undefined);
+  if (!descriptiveStats || descriptiveStats.datasetId !== activeDataset.id) return null;
 
-  // Konfigurasi baris metrik numerik sesuai PRD 6.5.6 & PRD Bagian 4.3
-  const NUMERIC_METRICS = [
+  const numeric = descriptiveStats.columnStats.filter((c) => c.numericStats !== undefined);
+  const categorical = descriptiveStats.columnStats.filter((c) => c.categoricalStats !== undefined);
+
+  const categoricalMetrics: Metric<CategoricalColumnStats>[] = [
+    { id: 'count', label: 'Jumlah data', hint: 'Jumlah baris yang terisi', render: (s) => <Count value={s.count} /> },
+    { id: 'missing', label: 'Kosong', hint: 'Jumlah baris kosong atau hanya berisi spasi', render: (s) => <Count value={s.missing} warn={s.missing > 0} /> },
+    { id: 'unique', label: 'Nilai unik', hint: 'Banyaknya nilai yang berbeda', render: (s) => <Count value={s.uniqueCount} /> },
     {
-      id: 'count',
-      label: 'Count (N Valid)',
-      description: 'Jumlah observasi valid non-null',
-      getValue: (s: NumericColumnStats) => formatInteger(s.count),
-    },
-    {
-      id: 'missing',
-      label: 'Missing Count',
-      description: 'Jumlah observasi kosong atau tidak valid',
-      getValue: (s: NumericColumnStats) => (
-        s.missing > 0 ? (
-          <span className="inline-flex items-center gap-1 text-amber-700 font-medium font-mono tabular-nums">
-            {formatInteger(s.missing)}
-          </span>
+      id: 'top',
+      label: 'Paling sering muncul',
+      hint: 'Nilai dengan jumlah baris terbanyak',
+      render: (s) =>
+        s.topValue === null ? (
+          <NotAvailable />
         ) : (
-          formatInteger(s.missing)
-        )
-      ),
-    },
-    {
-      id: 'sum',
-      label: 'Sum',
-      description: 'Penjumlahan total IEEE 754 float64',
-      getValue: (s: NumericColumnStats) => formatContinuous(s.sum),
-    },
-    {
-      id: 'mean',
-      label: 'Mean (Rata-rata)',
-      description: 'Rata-rata hitung sampel',
-      getValue: (s: NumericColumnStats) => formatContinuous(s.mean),
-    },
-    {
-      id: 'median',
-      label: 'Median (Q2)',
-      description: 'Nilai tengah (Persentil 50%, Linear Interpolation Type-7)',
-      getValue: (s: NumericColumnStats) => formatContinuous(s.median),
-    },
-    {
-      id: 'mode',
-      label: 'Modus (Mode)',
-      description: 'Nilai kemunculan tertinggi dengan evaluasi tie-breaking',
-      getValue: (s: NumericColumnStats) => {
-        if (!s.mode || s.mode.length === 0) {
-          if (s.count > 1) {
-            return (
-              <span
-                className="text-slate-500 italic text-xs cursor-help"
-                title="Semua observasi bernilai unik (frekuensi masing-masing = 1)"
-              >
-                Tidak Ada Modus
-              </span>
-            );
-          }
-          return <span className="text-slate-400 font-mono text-xs">N/A</span>;
-        }
-
-        const primaryMode = s.mode[0];
-
-        if (s.mode.length === 1) {
-          return (
-            <span className="tabular-nums font-mono text-slate-800" title={primaryMode.toString()}>
-              {primaryMode.toFixed(4)}
-            </span>
-          );
-        }
-
-        // Multimodal ties
-        return (
-          <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
-            <span className="tabular-nums font-mono text-slate-800 font-medium">
-              {primaryMode.toFixed(4)}
-            </span>
-            <span
-              className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-teal-50 text-[#0f766e] border border-teal-200 cursor-help"
-              title={`Multimodal: [${s.mode.map((v) => v.toFixed(4)).join(', ')}]`}
-            >
-              Multimodal ({s.mode.length} nilai)
-            </span>
-          </div>
-        );
-      },
-    },
-    {
-      id: 'standardDeviation',
-      label: 'Sample Std Dev (s)',
-      description: "Standar deviasi sampel dengan koreksi Bessel (ddof=1, pembagi N-1)",
-      getValue: (s: NumericColumnStats) =>
-        formatContinuous(s.standardDeviation, { isVarianceOrStdDev: true, count: s.count }),
-    },
-    {
-      id: 'variance',
-      label: 'Sample Variance (s²)',
-      description: "Varians sampel dengan koreksi Bessel (ddof=1, pembagi N-1)",
-      getValue: (s: NumericColumnStats) =>
-        formatContinuous(s.variance, { isVarianceOrStdDev: true, count: s.count }),
-    },
-    {
-      id: 'min',
-      label: 'Minimum',
-      description: 'Nilai observasi terkecil',
-      getValue: (s: NumericColumnStats) => formatContinuous(s.min),
-    },
-    {
-      id: 'max',
-      label: 'Maksimum',
-      description: 'Nilai observasi terbesar',
-      getValue: (s: NumericColumnStats) => formatContinuous(s.max),
-    },
-    {
-      id: 'q1',
-      label: 'Kuartil 1 (Q1 - 25%)',
-      description: 'Persentil 25% berbasis Linear Interpolation Type-7',
-      getValue: (s: NumericColumnStats) => formatContinuous(s.q1),
-    },
-    {
-      id: 'q3',
-      label: 'Kuartil 3 (Q3 - 75%)',
-      description: 'Persentil 75% berbasis Linear Interpolation Type-7',
-      getValue: (s: NumericColumnStats) => formatContinuous(s.q3),
-    },
-    {
-      id: 'iqr',
-      label: 'IQR (Interquartile Range)',
-      description: 'Rentang antarkuartil (Q3 - Q1)',
-      getValue: (s: NumericColumnStats) => formatContinuous(s.iqr),
-    },
-  ];
-
-  // Konfigurasi baris metrik kategorikal sesuai PRD 6.5.6
-  const CATEGORICAL_METRICS = [
-    {
-      id: 'count',
-      label: 'Count (N Valid)',
-      description: 'Jumlah observasi teks/kategori valid non-null',
-      getValue: (s: CategoricalColumnStats) => formatInteger(s.count),
-    },
-    {
-      id: 'missing',
-      label: 'Missing Count',
-      description: 'Jumlah sel teks kosong atau whitespace',
-      getValue: (s: CategoricalColumnStats) => (
-        s.missing > 0 ? (
-          <span className="inline-flex items-center gap-1 text-amber-700 font-medium font-mono tabular-nums">
-            {formatInteger(s.missing)}
-          </span>
-        ) : (
-          formatInteger(s.missing)
-        )
-      ),
-    },
-    {
-      id: 'uniqueCount',
-      label: 'Nilai Unik (Unique Count)',
-      description: 'Jumlah kategori unik yang berbeda',
-      getValue: (s: CategoricalColumnStats) => formatInteger(s.uniqueCount),
-    },
-    {
-      id: 'topValue',
-      label: 'Nilai Teratas (Top Value)',
-      description: 'Kategori dengan kemunculan paling banyak',
-      getValue: (s: CategoricalColumnStats) =>
-        s.topValue !== null ? (
-          <span className="font-mono bg-slate-100 text-slate-800 px-2 py-0.5 rounded text-xs truncate max-w-[150px] inline-block align-middle" title={s.topValue}>
+          <span className="inline-block max-w-[200px] truncate align-middle text-slate-800" title={s.topValue}>
             {s.topValue}
           </span>
-        ) : (
-          <span className="text-slate-400 font-mono text-xs">N/A</span>
         ),
     },
     {
-      id: 'topValueFrequency',
-      label: 'Frekuensi Nilai Teratas',
-      description: 'Jumlah kemunculan kategori teratas beserta proporsinya',
-      getValue: (s: CategoricalColumnStats) => {
-        if (s.topValueFrequency === null || s.count === 0) {
-          return <span className="text-slate-400 font-mono text-xs">N/A</span>;
-        }
-        const pct = (s.topValueFrequency / s.count) * 100;
-        return (
-          <span className="inline-flex items-baseline gap-1.5 font-mono tabular-nums text-slate-800">
-            <span>{new Intl.NumberFormat('id-ID').format(s.topValueFrequency)}</span>
-            <span className="text-[11px] text-slate-500 font-normal">({pct.toFixed(2)}%)</span>
+      id: 'topShare',
+      label: 'Porsi nilai teratas',
+      hint: 'Jumlah baris nilai teratas dan persentasenya',
+      render: (s) =>
+        s.topValueFrequency === null || s.count === 0 ? (
+          <NotAvailable />
+        ) : (
+          <span className={NUM}>
+            {formatNumber(s.topValueFrequency, 0)}{' '}
+            <span className="text-slate-500">({formatPercent((s.topValueFrequency / s.count) * 100)})</span>
           </span>
-        );
-      },
+        ),
     },
     {
-      id: 'frequencies',
-      label: 'Frekuensi Kategorikal',
-      description: 'Distribusi frekuensi absolut dan relatif seluruh kategori',
-      getValue: (s: CategoricalColumnStats, colName: string) => {
-        if (s.frequencies.length === 0) {
-          return <span className="text-slate-400 text-xs">Kosong</span>;
-        }
-
-        const top3 = s.frequencies.slice(0, 3);
-        return (
-          <div className="flex flex-col gap-1 items-end">
-            <div className="flex flex-wrap gap-1 justify-end max-w-xs">
-              {top3.map((f, i) => (
-                <span
-                  key={`${f.value}-${i}`}
-                  className="text-[10px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded font-mono truncate max-w-[120px]"
-                  title={`${f.value}: ${f.count} (${f.percentage.toFixed(2)}%)`}
-                >
-                  {f.value}: {f.count}
-                </span>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => setSelectedCategoryModal({ columnName: colName, stats: s })}
-              className="text-[11px] font-semibold text-[#0f766e] hover:text-[#0d9488] hover:underline transition-colors mt-0.5 inline-flex items-center gap-1 focus:outline-none focus-visible:ring-1 focus-visible:ring-[#0f766e]"
-            >
-              Lihat Distribusi ({s.frequencies.length})
-            </button>
-          </div>
-        );
-      },
+      id: 'all',
+      label: 'Semua nilai',
+      hint: 'Daftar lengkap nilai dan jumlahnya',
+      render: (s, c) =>
+        s.frequencies.length === 0 ? (
+          <NotAvailable />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setOpened(c)}
+            className="rounded text-[13px] font-medium text-brand hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+          >
+            Lihat {formatNumber(s.frequencies.length, 0)} nilai
+          </button>
+        ),
     },
   ];
 
+  const tabs = [
+    { id: 'numeric' as const, label: 'Metrik Numerik', count: numeric.length },
+    { id: 'categorical' as const, label: 'Metrik Kategorikal', count: categorical.length },
+  ];
+
   return (
-    <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-xs mb-6">
-      {/* Header Kartu Statistik */}
-      <div className="px-6 py-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white">
-        <div className="flex items-start gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-[#0F766E] border border-teal-100/70 shadow-2xs mt-0.5">
-            <Sigma className="h-5 w-5 text-[#0F766E]" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                Statistik Deskriptif
-              </h1>
-              <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200/70">
-                {activeDataset.name}
-              </span>
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-teal-50 text-[#0F766E] border border-teal-200/60 font-mono">
-                {activeDataset.columns.length} Kolom
-              </span>
-            </div>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1 leading-relaxed">
-              Kalkulasi matematis presisi di Web Worker (koreksi Bessel s², persentil Linear Type-7, dan evaluasi multimodal).
-            </p>
-          </div>
-        </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Statistik Deskriptif"
+        description={`${formatNumber(descriptiveStats.totalRecords, 0)} baris. Arahkan kursor ke angka untuk presisi penuh, atau ke nama metrik untuk artinya.`}
+      />
 
-        {/* Kontrol Tab & Opsi Tata Letak */}
-        <div className="flex items-center gap-2 self-start md:self-auto flex-wrap">
-          {/* Tab Numerik vs Kategorikal */}
-          <div
-            className="inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200/60"
-            role="tablist"
-            aria-label="Pilih Tipe Statistik"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'numeric'}
-              onClick={() => setActiveTab('numeric')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                activeTab === 'numeric'
-                  ? 'bg-white text-[#0F766E] shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              } focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]`}
-            >
-              <span>Metrik Numerik</span>
-              <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-                  activeTab === 'numeric' ? 'bg-teal-50 text-[#0F766E]' : 'bg-slate-200 text-slate-600'
+      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
+        <div className="no-scrollbar flex items-center justify-between gap-2 overflow-x-auto border-b border-border p-1.5">
+          <div className="flex gap-1" role="tablist" aria-label="Pilih tipe statistik">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                onClick={() => setTab(t.id)}
+                className={`flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 ${
+                  tab === t.id ? 'bg-accent font-medium text-slate-900' : 'text-slate-600 hover:bg-accent/60 hover:text-slate-900'
                 }`}
               >
-                {numericColumnStats.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'categorical'}
-              onClick={() => setActiveTab('categorical')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                activeTab === 'categorical'
-                  ? 'bg-white text-[#0F766E] shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              } focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]`}
-            >
-              <span>Metrik Kategorikal</span>
-              <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
-                  activeTab === 'categorical' ? 'bg-teal-50 text-[#0F766E]' : 'bg-slate-200 text-slate-600'
-                }`}
-              >
-                {categoricalColumnStats.length}
-              </span>
-            </button>
+                {t.label}
+                <span className="font-mono text-xs tabular-nums text-slate-500">{t.count}</span>
+              </button>
+            ))}
           </div>
-
-          {/* Tombol Transpose / Tukar Baris-Kolom */}
           <button
             type="button"
-            onClick={() => setIsTransposed(!isTransposed)}
-            className={`p-2 rounded-xl text-xs font-semibold border transition-all flex items-center gap-1.5 ${
-              isTransposed
-                ? 'bg-teal-50 border-teal-200 text-[#0F766E]'
-                : 'bg-white border-slate-200/80 text-slate-600 hover:bg-slate-50'
-            } focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]`}
-            title={isTransposed ? 'Tampilan: Variabel per Baris (Aktif)' : 'Tukar Baris & Kolom (Transpose)'}
-            aria-label="Tukar baris dan kolom tampilan statistik"
+            onClick={() => setTransposed(!transposed)}
+            aria-pressed={transposed}
+            aria-label="Tukar baris dan kolom tabel"
+            className="flex h-9 shrink-0 items-center gap-2 rounded-lg px-3 text-sm text-slate-600 hover:bg-accent hover:text-slate-900 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
           >
-            <ArrowUpDown className="h-4 w-4" />
-            <span className="hidden sm:inline text-xs">
-              {isTransposed ? 'Variabel per Baris' : 'Metrik per Baris'}
-            </span>
+            <ArrowUpDown className={`h-4 w-4 transition-transform ${transposed ? 'rotate-90' : ''}`} strokeWidth={1.8} />
+            <span className="hidden sm:inline">Tukar baris dan kolom</span>
           </button>
         </div>
-      </div>
 
-      {/* Quick Summary Context Ribbon */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-6 py-3 bg-slate-50/80 border-b border-slate-100 text-xs">
-        <div className="flex flex-col">
-          <span className="text-slate-500 font-medium text-[11px]">Total Observasi (N)</span>
-          <span className="font-mono tabular-nums font-bold text-slate-900 text-sm">
-            {new Intl.NumberFormat('id-ID').format(descriptiveStats.totalRecords)}
-          </span>
-        </div>
-        <div className="flex flex-col">
-          <span className="text-slate-500 font-medium text-[11px]">Variabel Numerik</span>
-          <span className="font-mono tabular-nums font-bold text-slate-900 text-sm">
-            {numericColumnStats.length} kolom
-          </span>
-        </div>
-        <div className="flex flex-col">
-          <span className="text-slate-500 font-medium text-[11px]">Variabel Kategorikal</span>
-          <span className="font-mono tabular-nums font-bold text-slate-900 text-sm">
-            {categoricalColumnStats.length} kolom
-          </span>
-        </div>
-        <div className="flex flex-col">
-          <span className="text-slate-500 font-medium text-[11px]">Mode Tampilan</span>
-          <span className="font-mono font-semibold text-[#0F766E] text-xs mt-0.5">
-            {isTransposed ? 'Variabel per Baris' : 'Metrik per Baris'}
-          </span>
-        </div>
-      </div>
-
-      {/* Konten Tab Statistik Numerik */}
-      {activeTab === 'numeric' && (
-        <div>
-          {numericColumnStats.length === 0 ? (
-            <div className="py-12 px-6 text-center">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-400 mx-auto mb-3">
-                <Info className="h-5 w-5 text-slate-400" />
-              </div>
-              <p className="text-sm font-semibold text-slate-700">Dataset tidak memiliki kolom bertipe Numerik</p>
-              <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                Semua kolom saat ini teridentifikasi sebagai teks, kategorikal, tanggal, atau boolean. Anda dapat mengubah tipe kolom di Pratinjau Dataset jika perlu.
-              </p>
-            </div>
-          ) : !isTransposed ? (
-            // Default PRD 6.5.6: Kolom sebagai variabel, Baris sebagai metrik
-            <div className="w-full overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-50/90 border-b border-slate-200">
-                    {/* Header Metrik Kolom Tetap (Sticky) */}
-                    <th
-                      scope="col"
-                      className="sticky left-0 z-10 bg-slate-50 py-3.5 px-4 font-bold text-slate-800 border-r border-slate-200/80 min-w-[210px] shadow-2xs"
-                    >
-                      Metrik / Statistik
-                    </th>
-                    {/* Header untuk setiap Kolom Numerik */}
-                    {numericColumnStats.map((col) => (
-                      <th
-                        key={col.columnId}
-                        scope="col"
-                        className="py-3.5 px-4 font-bold text-slate-800 text-right min-w-[160px] whitespace-nowrap"
-                      >
-                        <div className="flex flex-col items-end gap-1">
-                          <span className="font-semibold text-slate-900 truncate max-w-[180px]" title={col.columnName}>
-                            {col.columnName}
-                          </span>
-                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-sky-50 text-sky-700 border border-sky-200/60 font-mono">
-                            Numeric
-                          </span>
-                        </div>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {NUMERIC_METRICS.map((metric, metricIdx) => (
-                    <tr
-                      key={metric.id}
-                      className={metricIdx % 2 === 0 ? 'bg-white hover:bg-teal-50/20' : 'bg-slate-50/40 hover:bg-teal-50/20'}
-                    >
-                      {/* Label Metrik Sticky di Kiri */}
-                      <th
-                        scope="row"
-                        className="sticky left-0 z-10 bg-inherit py-2.5 px-4 font-semibold text-slate-700 border-r border-slate-200/80 shadow-2xs whitespace-nowrap"
-                      >
-                        <div className="flex items-center gap-1.5" title={metric.description}>
-                          <span>{metric.label}</span>
-                        </div>
-                      </th>
-                      {/* Nilai untuk setiap variabel */}
-                      {numericColumnStats.map((col) => (
-                        <td
-                          key={`${col.columnId}-${metric.id}`}
-                          className="py-2.5 px-4 text-right whitespace-nowrap"
-                        >
-                          {col.numericStats ? metric.getValue(col.numericStats) : '—'}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+        {tab === 'numeric' ? (
+          numeric.length === 0 ? (
+            <NoColumns title="Dataset tidak memiliki kolom bertipe Numerik" />
           ) : (
-            // Mode Transposed: Kolom sebagai metrik, Baris sebagai variabel
-            <div className="w-full overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-50/90 border-b border-slate-200">
-                    <th
-                      scope="col"
-                      className="sticky left-0 z-10 bg-slate-50 py-3.5 px-4 font-bold text-slate-800 border-r border-slate-200/80 min-w-[180px] shadow-2xs"
-                    >
-                      Variabel / Kolom
-                    </th>
-                    {NUMERIC_METRICS.map((metric) => (
-                      <th
-                        key={metric.id}
-                        scope="col"
-                        className="py-3.5 px-4 font-bold text-slate-800 text-right min-w-[130px] whitespace-nowrap"
-                        title={metric.description}
-                      >
-                        {metric.label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {numericColumnStats.map((col, rowIdx) => (
-                    <tr
-                      key={col.columnId}
-                      className={rowIdx % 2 === 0 ? 'bg-white hover:bg-teal-50/20' : 'bg-slate-50/40 hover:bg-teal-50/20'}
-                    >
-                      <th
-                        scope="row"
-                        className="sticky left-0 z-10 bg-inherit py-2.5 px-4 font-semibold text-slate-900 border-r border-slate-200/80 shadow-2xs whitespace-nowrap"
-                      >
-                        <span className="truncate max-w-[160px] inline-block align-middle" title={col.columnName}>
-                          {col.columnName}
-                        </span>
-                      </th>
-                      {NUMERIC_METRICS.map((metric) => (
-                        <td
-                          key={`${col.columnId}-${metric.id}`}
-                          className="py-2.5 px-4 text-right whitespace-nowrap"
-                        >
-                          {col.numericStats ? metric.getValue(col.numericStats) : '—'}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Konten Tab Statistik Kategorikal */}
-      {activeTab === 'categorical' && (
-        <div>
-          {categoricalColumnStats.length === 0 ? (
-            <div className="py-12 px-6 text-center">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-400 mx-auto mb-3">
-                <Info className="h-5 w-5 text-slate-400" />
-              </div>
-              <p className="text-sm font-semibold text-slate-700">Dataset tidak memiliki kolom bertipe Kategorikal / Teks</p>
-              <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-                Seluruh variabel saat ini bertipe numerik. Anda dapat menetapkan tipe kolom ke Categorical atau Text di Pratinjau jika diperlukan.
-              </p>
-            </div>
-          ) : !isTransposed ? (
-            // Default PRD 6.5.6: Kolom sebagai variabel, Baris sebagai metrik
-            <div className="w-full overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-50/90 border-b border-slate-200">
-                    <th
-                      scope="col"
-                      className="sticky left-0 z-10 bg-slate-50 py-3.5 px-4 font-bold text-slate-800 border-r border-slate-200/80 min-w-[210px] shadow-2xs"
-                    >
-                      Metrik / Statistik
-                    </th>
-                    {categoricalColumnStats.map((col) => (
-                      <th
-                        key={col.columnId}
-                        scope="col"
-                        className="py-3.5 px-4 font-bold text-slate-800 text-right min-w-[180px] whitespace-nowrap"
-                      >
-                        <div className="flex flex-col items-end gap-1">
-                          <span className="font-semibold text-slate-900 truncate max-w-[180px]" title={col.columnName}>
-                            {col.columnName}
-                          </span>
-                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 border border-slate-200 font-mono">
-                            {col.type}
-                          </span>
-                        </div>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {CATEGORICAL_METRICS.map((metric, metricIdx) => (
-                    <tr
-                      key={metric.id}
-                      className={metricIdx % 2 === 0 ? 'bg-white hover:bg-teal-50/20' : 'bg-slate-50/40 hover:bg-teal-50/20'}
-                    >
-                      <th
-                        scope="row"
-                        className="sticky left-0 z-10 bg-inherit py-2.5 px-4 font-semibold text-slate-700 border-r border-slate-200/80 shadow-2xs whitespace-nowrap"
-                      >
-                        <div className="flex items-center gap-1.5" title={metric.description}>
-                          <span>{metric.label}</span>
-                        </div>
-                      </th>
-                      {categoricalColumnStats.map((col) => (
-                        <td
-                          key={`${col.columnId}-${metric.id}`}
-                          className="py-2.5 px-4 text-right"
-                        >
-                          {col.categoricalStats ? metric.getValue(col.categoricalStats, col.columnName) : '—'}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            // Mode Transposed: Kolom sebagai metrik, Baris sebagai variabel
-            <div className="w-full overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-50/90 border-b border-slate-200">
-                    <th
-                      scope="col"
-                      className="sticky left-0 z-10 bg-slate-50 py-3.5 px-4 font-bold text-slate-800 border-r border-slate-200/80 min-w-[180px] shadow-2xs"
-                    >
-                      Variabel / Kolom
-                    </th>
-                    {CATEGORICAL_METRICS.map((metric) => (
-                      <th
-                        key={metric.id}
-                        scope="col"
-                        className="py-3.5 px-4 font-bold text-slate-800 text-right min-w-[140px] whitespace-nowrap"
-                        title={metric.description}
-                      >
-                        {metric.label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {categoricalColumnStats.map((col, rowIdx) => (
-                    <tr
-                      key={col.columnId}
-                      className={rowIdx % 2 === 0 ? 'bg-white hover:bg-teal-50/20' : 'bg-slate-50/40 hover:bg-teal-50/20'}
-                    >
-                      <th
-                        scope="row"
-                        className="sticky left-0 z-10 bg-inherit py-2.5 px-4 font-semibold text-slate-900 border-r border-slate-200/80 shadow-2xs whitespace-nowrap"
-                      >
-                        <span className="truncate max-w-[160px] inline-block align-middle" title={col.columnName}>
-                          {col.columnName}
-                        </span>
-                      </th>
-                      {CATEGORICAL_METRICS.map((metric) => (
-                        <td
-                          key={`${col.columnId}-${metric.id}`}
-                          className="py-2.5 px-4 text-right"
-                        >
-                          {col.categoricalStats ? metric.getValue(col.categoricalStats, col.columnName) : '—'}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Footer Ringkasan */}
-      <div className="px-6 py-3 border-t border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-500">
-        <div className="flex items-center gap-3">
-          <span>
-            Total Record: <strong className="text-slate-800 font-mono tabular-nums">{new Intl.NumberFormat('id-ID').format(descriptiveStats.totalRecords)}</strong>
-          </span>
-          <span className="text-slate-300">|</span>
-          <span>
-            Variabel: <strong className="text-slate-800 font-mono tabular-nums">{numericColumnStats.length}</strong> Numerik, <strong className="text-slate-800 font-mono tabular-nums">{categoricalColumnStats.length}</strong> Kategorikal
-          </span>
-        </div>
-        <div className="text-[11px] text-slate-400">
-          Arahkan kursor ke angka untuk melihat presisi numerik penuh.
-        </div>
+            <Matrix
+              metrics={NUMERIC_METRICS}
+              columns={numeric}
+              pick={(c) => c.numericStats}
+              transposed={transposed}
+              extra={_testState ? undefined : (c) => <MiniHistogram dataset={activeDataset} columnId={c.columnId} />}
+            />
+          )
+        ) : categorical.length === 0 ? (
+          <NoColumns title="Dataset tidak memiliki kolom bertipe Kategori atau Teks" />
+        ) : (
+          <Matrix metrics={categoricalMetrics} columns={categorical} pick={(c) => c.categoricalStats} transposed={transposed} />
+        )}
       </div>
 
-      {/* Modal Distribusi Frekuensi jika dibuka */}
-      {selectedCategoryModal && (
-        <CategoryDistributionModal
-          columnName={selectedCategoryModal.columnName}
-          totalRecords={descriptiveStats.totalRecords}
-          stats={selectedCategoryModal.stats}
-          onClose={() => setSelectedCategoryModal(null)}
-        />
+      {opened?.categoricalStats && (
+        <FrequencyDialog name={opened.columnName} stats={opened.categoricalStats} onClose={() => setOpened(null)} />
       )}
     </div>
+  );
+}
+
+function NoColumns({ title }: { title: string }) {
+  return (
+    <div className="px-6 py-14 text-center">
+      <p className="text-base font-medium text-slate-900">{title}</p>
+      <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">Tipe kolom bisa diubah dari kepala tabel di halaman Dataset.</p>
+    </div>
+  );
+}
+
+interface MatrixProps<S> {
+  metrics: Metric<S>[];
+  columns: ColumnDescriptiveStats[];
+  pick: (c: ColumnDescriptiveStats) => S | undefined;
+  transposed: boolean;
+  extra?: (c: ColumnDescriptiveStats) => React.ReactNode;
+}
+
+/** One table for both orientations: metrics as rows, or dataset columns as rows. */
+function Matrix<S>({ metrics, columns, pick, transposed, extra }: MatrixProps<S>) {
+  const cell = (m: Metric<S>, c: ColumnDescriptiveStats) => {
+    const stats = pick(c);
+    return stats === undefined ? <NotAvailable /> : m.render(stats, c);
+  };
+  const columnName = (c: ColumnDescriptiveStats) => (
+    <span className="flex items-center gap-2" title={`${c.columnName} (${TYPE_STYLES[c.type].label})`}>
+      <span className={`h-2 w-2 shrink-0 rounded-[3px] ${TYPE_STYLES[c.type].swatch}`} aria-hidden="true" />
+      <span className="max-w-[180px] truncate">{c.columnName}</span>
+    </span>
+  );
+
+  const corner = 'sticky left-0 z-10 border-b border-r border-border bg-slate-50 px-4 py-2.5 text-left font-medium text-slate-600';
+  const head = 'border-b border-border bg-slate-50 px-4 py-2.5 text-right align-bottom font-medium text-slate-900 whitespace-nowrap';
+  const rowHead =
+    'sticky left-0 z-10 border-b border-r border-border bg-card px-4 py-2 text-left font-normal text-slate-700 group-hover:bg-slate-50 max-w-[44vw] sm:max-w-none sm:whitespace-nowrap';
+  const td = 'border-b border-border px-4 py-2 text-right whitespace-nowrap group-hover:bg-slate-50';
+
+  return (
+    <div className="overflow-x-auto overflow-y-hidden">
+      <table className="-mb-px w-full border-separate border-spacing-0 text-[13px]">
+        <thead>
+          <tr>
+            <th scope="col" className={corner}>
+              {transposed ? 'Kolom' : 'Metrik'}
+            </th>
+            {transposed
+              ? metrics.map((m) => (
+                  <th key={m.id} scope="col" className={head} title={m.hint}>
+                    {m.label}
+                  </th>
+                ))
+              : columns.map((c) => (
+                  <th key={c.columnId} scope="col" className={`${head} min-w-[150px]`}>
+                    {extra && <div className="mb-2 flex justify-end">{extra(c)}</div>}
+                    <div className="flex justify-end">{columnName(c)}</div>
+                  </th>
+                ))}
+          </tr>
+        </thead>
+        <tbody>
+          {transposed
+            ? columns.map((c) => (
+                <tr key={c.columnId} className="group">
+                  <th scope="row" className={rowHead}>
+                    {columnName(c)}
+                  </th>
+                  {metrics.map((m) => (
+                    <td key={m.id} className={td}>
+                      {cell(m, c)}
+                    </td>
+                  ))}
+                </tr>
+              ))
+            : metrics.map((m) => (
+                <tr key={m.id} className="group">
+                  <th scope="row" className={rowHead} title={m.hint}>
+                    {m.label}
+                  </th>
+                  {columns.map((c) => (
+                    <td key={c.columnId} className={td}>
+                      {cell(m, c)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Shape of one column at a glance, above its figures. */
+function MiniHistogram({ dataset, columnId }: { dataset: Dataset; columnId: string }) {
+  const config = useMemo<ChartConfig>(() => ({ type: 'HISTOGRAM', column: columnId, bins: 18 }), [columnId]);
+  const { result } = useChartData(dataset, config);
+  if (result?.type !== 'HISTOGRAM') return <span className="block h-9 w-[118px]" />;
+  const peak = Math.max(1, ...result.bins.map((b) => b.count));
+  return (
+    <span className="flex h-9 w-[118px] items-end gap-px" role="img" aria-label={`Sebaran nilai ${result.column}`}>
+      {result.bins.map((b) => (
+        <span
+          key={b.binStart}
+          className="min-w-0 flex-1 rounded-t-[1.5px] bg-chart-1"
+          style={{ height: b.count === 0 ? 0 : `${Math.max(5, (b.count / peak) * 100)}%` }}
+          title={`${formatNumber(b.binStart)} – ${formatNumber(b.binEnd)}: ${formatNumber(b.count, 0)} baris`}
+        />
+      ))}
+    </span>
+  );
+}
+
+const MAX_LISTED = 200;
+
+function FrequencyDialog({ name, stats, onClose }: { name: string; stats: CategoricalColumnStats; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialogRef.current?.showModal();
+  }, []);
+
+  const peak = Math.max(1, ...stats.frequencies.map((f) => f.count));
+  return (
+    <dialog
+      ref={dialogRef}
+      onClose={onClose}
+      onClick={(e) => e.target === dialogRef.current && dialogRef.current?.close()}
+      aria-label={`Semua nilai ${name}`}
+      className="m-auto w-[min(560px,calc(100vw-32px))] overflow-hidden rounded-xl border border-border bg-card p-0 text-slate-900 shadow-xl backdrop:bg-black/50"
+    >
+      <div className="flex max-h-[80dvh] flex-col">
+        <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-medium">{name}</h2>
+            <p className="mt-0.5 text-[13px] text-slate-500">
+              {formatNumber(stats.uniqueCount, 0)} nilai unik dari {formatNumber(stats.count, 0)} baris terisi
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => dialogRef.current?.close()}
+            aria-label="Tutup"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <ul className="overflow-y-auto px-5 py-3">
+          {stats.frequencies.slice(0, MAX_LISTED).map((f) => (
+            <li key={f.value} className="relative flex h-8 items-center justify-between gap-4 text-[13px]">
+              <span
+                className="absolute inset-y-1 left-0 rounded-[3px] bg-teal-50"
+                style={{ width: `${(f.count / peak) * 100}%` }}
+                aria-hidden="true"
+              />
+              <span className="relative truncate pl-2 text-slate-800" title={f.value}>
+                {f.value}
+              </span>
+              <span className="relative shrink-0 font-mono text-xs tabular-nums text-slate-800">
+                {formatNumber(f.count, 0)} <span className="inline-block w-12 text-right text-slate-500">{formatPercent(f.percentage)}</span>
+              </span>
+            </li>
+          ))}
+          {stats.frequencies.length > MAX_LISTED && (
+            <li className="py-2 text-[13px] text-slate-500">
+              {formatNumber(stats.frequencies.length - MAX_LISTED, 0)} nilai lain tidak ditampilkan.
+            </li>
+          )}
+        </ul>
+      </div>
+    </dialog>
   );
 }

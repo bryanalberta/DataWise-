@@ -1,6 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
-import { ArrowRight, Database } from 'lucide-react';
+import { Upload } from 'lucide-react';
 
 export interface EmptyStateProps {
   title: string;
@@ -24,39 +24,36 @@ export function EmptyState({
   className = '',
 }: EmptyStateProps) {
   return (
-    <div
-      className={`bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-xs ${className}`}
-    >
-      {badgeText && (
-        <div className="px-6 py-3.5 border-b border-slate-100 flex items-center justify-between">
-          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-            Status Modul
-          </span>
-          <span className="flex items-center gap-1.5 text-xs text-slate-500 bg-slate-100 border border-slate-200/60 px-2.5 py-1 rounded-full font-medium">
-            <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-            {badgeText}
-          </span>
-        </div>
-      )}
+    <div className={`rounded-xl border border-dashed border-slate-300 bg-card ${className}`}>
+      <div className="mx-auto flex max-w-md flex-col items-center px-6 py-20 text-center">
+        <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-card text-slate-700 shadow-xs [&_svg]:h-5 [&_svg]:w-5 [&_svg]:stroke-[1.8]">
+          {icon || <Upload />}
+        </span>
+        <h2 className="mt-4 text-lg font-medium tracking-[-0.01em] text-slate-900 text-balance">{title}</h2>
+        <p className="mt-1.5 text-sm text-slate-500 leading-relaxed text-pretty">{description}</p>
+        {badgeText && <span className="sr-only">{badgeText}</span>}
 
-      <div className="flex flex-col items-center justify-center py-16 px-6 text-center max-w-md mx-auto">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-50 text-[#0F766E] border border-teal-100/70 shadow-2xs mb-4">
-          {icon || <Database className="h-6 w-6 text-[#0F766E]" />}
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+          {action ? (
+            action
+          ) : actionHref ? (
+            <Link
+              href={actionHref}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground hover:bg-primary/85 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+            >
+              <Upload className="h-4 w-4" />
+              {actionText}
+            </Link>
+          ) : null}
+          {!action && actionHref === '/' && (
+            <Link
+              href="/#contoh"
+              className="inline-flex h-9 items-center rounded-lg border border-input bg-card px-3.5 text-sm font-medium text-slate-700 hover:bg-accent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+            >
+              Coba dataset contoh
+            </Link>
+          )}
         </div>
-        <h3 className="text-base sm:text-lg font-bold text-slate-900 mb-1.5">{title}</h3>
-        <p className="text-xs sm:text-sm text-slate-500 leading-relaxed mb-6">{description}</p>
-
-        {action ? (
-          action
-        ) : actionHref ? (
-          <Link
-            href={actionHref}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-[#0F766E] text-white hover:bg-[#115E59] transition-all shadow-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]/50"
-          >
-            <span>{actionText}</span>
-            <ArrowRight className="h-4 w-4" />
-          </Link>
-        ) : null}
       </div>
     </div>
   );

@@ -1,229 +1,145 @@
 'use client';
 
 import React from 'react';
-import { useDatasetStore } from '@/store/dataset-store';
+import { AlertCircle } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { 
-  AlertCircle, 
-  Rows, 
-  Columns, 
-  Layers, 
-  CheckCircle2, 
-  AlertTriangle,
-  XCircle,
-  HelpCircle
-} from 'lucide-react';
-import { Dataset } from '@/types';
+import { StatusBadge, StatusBadgeVariant } from '@/components/common/StatusBadge';
+import { useQualityStats } from '@/components/workspace/useQualityStats';
+import { formatBytes, formatNumber, formatPercent } from '@/lib/format';
+import { getQualityFigures } from '@/lib/quality-score';
+import { TYPE_ORDER, TYPE_STYLES } from '@/lib/type-styles';
+import { useDatasetStore } from '@/store/dataset-store';
+import type { Dataset, DataType } from '@/types';
 
 type StoreState = ReturnType<typeof useDatasetStore.getState>;
 
-function formatBytes(bytes: number, decimals = 2) {
-  if (!+bytes) return '0 Bytes';
-  const k = 1024;
-  const dm = decimals < 0 ? 0 : decimals;
-  const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(dm))} ${sizes[i]}`;
-}
+const INTEGRITY: Record<NonNullable<Dataset['integrityStatus']>, { label: string; variant: StatusBadgeVariant }> = {
+  VALID: { label: 'Struktur Valid', variant: 'success' },
+  WARNING: { label: 'Peringatan Struktural', variant: 'warning' },
+  INVALID: { label: 'Struktur Tidak Valid', variant: 'destructive' },
+  UNKNOWN: { label: 'Struktur Belum Diketahui', variant: 'neutral' },
+};
 
-interface MetricCardProps {
-  icon: React.ReactNode;
-  iconBg: string;
-  label: string;
-  description: string;
-  value: string;
-  detail?: string;
-}
-
-function MetricCard({ icon, iconBg, label, description, value, detail }: MetricCardProps) {
-  const isNumeric = typeof value === 'number' || /^[0-9,.\s—]+$/.test(String(value).trim());
+export function StatCell({
+  label,
+  value,
+  children,
+}: {
+  label: React.ReactNode;
+  value: React.ReactNode;
+  children?: React.ReactNode;
+}) {
   return (
-    <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 hover:shadow-sm transition-all">
-      <div>
-        <div className={`flex h-10 w-10 items-center justify-center rounded-xl ${iconBg} mb-3.5 shadow-2xs`}>
-          {icon}
-        </div>
-        <p
-          className={`${
-            isNumeric ? 'text-3xl font-extrabold font-mono tabular-nums' : 'text-xl font-bold font-sans'
-          } tracking-tight text-slate-900 truncate`}
-          title={String(value)}
-        >
-          {value}
-        </p>
-        <p className="text-sm font-bold text-slate-800 mt-1">{label}</p>
-        <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">{description}</p>
-      </div>
-      <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-400 font-medium font-mono truncate">
-        {detail || '—'}
-      </div>
+    <div className="min-w-0 bg-card p-4 sm:p-5">
+      <p className="truncate text-sm text-slate-500">{label}</p>
+      <p className="mt-1.5 truncate text-2xl leading-tight tracking-[-0.02em] tabular-nums text-slate-900 sm:text-[28px]">{value}</p>
+      {children && <div className="mt-2 text-[13px] text-slate-500">{children}</div>}
+    </div>
+  );
+}
+
+/** Cells of one card, separated by hairlines. */
+export function StatStrip({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+  return (
+    <div className={`grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border shadow-xs lg:grid-cols-4 ${className}`}>
+      {children}
     </div>
   );
 }
 
 export function DatasetOverview({ _testState }: { _testState?: Partial<StoreState> }) {
   const storeState = useDatasetStore();
-  const stateToUse = _testState || storeState;
+  const state = _testState || storeState;
+  const { stats } = useQualityStats(!_testState);
 
-  const error = stateToUse.error as string | null;
-  const isProcessing = stateToUse.isProcessing as boolean;
-  const processingMessage = stateToUse.processingMessage as string | null;
-  const activeDataset = stateToUse.activeDataset as Dataset | null;
+  const error = state.error as string | null;
+  const activeDataset = state.activeDataset as Dataset | null;
 
-  if (error) {
+  // With a dataset on screen, a failed import is reported beside the file picker instead.
+  if (error && !activeDataset) {
     return (
-      <Alert variant="destructive" className="mb-4 rounded-2xl">
-        <AlertCircle className="h-4 w-4" />
-        <AlertTitle>Kesalahan Analisis</AlertTitle>
-        <AlertDescription>{error}</AlertDescription>
-      </Alert>
+      <div role="alert" className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4">
+        <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+        <div>
+          <p className="text-sm font-medium text-rose-800">Kesalahan Analisis</p>
+          <p className="mt-0.5 text-sm leading-relaxed text-rose-700">{error}</p>
+        </div>
+      </div>
     );
   }
 
-  if (isProcessing) {
+  if (state.isProcessing) {
     return (
-      <div>
-        <div className="flex items-center justify-between mb-4">
-          <Skeleton className="h-5 w-40 rounded-lg" />
-          <Skeleton className="h-4 w-28 rounded-lg" />
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div role="status">
+        <StatStrip>
           {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="bg-white border border-slate-200/80 rounded-2xl p-5 space-y-3">
-              <Skeleton className="h-10 w-10 rounded-xl" />
-              <Skeleton className="h-8 w-16 rounded-md" />
-              <Skeleton className="h-4 w-24 rounded-md" />
-              <Skeleton className="h-3 w-20 mt-2 rounded-md" />
+            <div key={i} className="space-y-3 bg-card p-5">
+              <Skeleton className="h-3.5 w-20 rounded" />
+              <Skeleton className="h-7 w-24 rounded" />
             </div>
           ))}
-        </div>
-        <p className="text-xs text-slate-500 mt-2 font-mono">{processingMessage || 'Menganalisis metrik dataset...'}</p>
+        </StatStrip>
+        <p className="mt-2 text-[13px] text-slate-500">{state.processingMessage || 'Menghitung ringkasan…'}</p>
       </div>
     );
   }
 
-  // Empty state — 4-card grid with informative placeholders
   if (!activeDataset) {
     return (
-      <div>
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">Ringkasan Dataset</h3>
-          <span className="flex items-center gap-1.5 text-xs text-slate-500 bg-slate-100 border border-slate-200/60 px-3 py-1 rounded-full font-medium">
-            <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-            Belum ada dataset
-            <span className="sr-only">Belum Ada Metrik Dataset</span>
-          </span>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <MetricCard
-            icon={<Rows className="h-5 w-5 text-sky-600" />}
-            iconBg="bg-sky-50 border border-sky-100/70"
-            label="Jumlah Baris"
-            description="Total record dalam dataset"
-            value="—"
-            detail="Menunggu unggahan berkas"
-          />
-          <MetricCard
-            icon={<Columns className="h-5 w-5 text-[#0F766E]" />}
-            iconBg="bg-teal-50 border border-teal-100/70"
-            label="Jumlah Kolom"
-            description="Total kolom dalam dataset"
-            value="—"
-            detail="Menunggu unggahan berkas"
-          />
-          <MetricCard
-            icon={<Layers className="h-5 w-5 text-emerald-600" />}
-            iconBg="bg-emerald-50 border border-emerald-100/70"
-            label="Tipe Data"
-            description="Distribusi tipe data per kolom"
-            value="—"
-            detail="Menunggu unggahan berkas"
-          />
-          <MetricCard
-            icon={<CheckCircle2 className="h-5 w-5 text-slate-400" />}
-            iconBg="bg-slate-100 border border-slate-200/70"
-            label="Status Integritas"
-            description="Audit struktur dan kelengkapan"
-            value="—"
-            detail="Belum ada dataset"
-          />
-        </div>
-      </div>
+      <p className="text-sm text-slate-500">
+        Belum Ada Metrik Dataset. Ringkasan muncul setelah berkas dimuat.
+      </p>
     );
   }
 
-  const { rowCount, columnCount, estimatedMemoryBytes, integrityStatus } = activeDataset;
-
-  const getIntegrityLabel = () => {
-    switch (integrityStatus) {
-      case 'VALID': return 'Struktur Valid';
-      case 'WARNING': return 'Peringatan Struktural';
-      case 'INVALID': return 'Tidak Valid';
-      default: return 'Tidak Diketahui';
-    }
-  };
-
-  const getIntegrityIcon = () => {
-    switch (integrityStatus) {
-      case 'VALID': return <CheckCircle2 className="h-5 w-5 text-emerald-600" />;
-      case 'WARNING': return <AlertTriangle className="h-5 w-5 text-amber-500" />;
-      case 'INVALID': return <XCircle className="h-5 w-5 text-rose-600" />;
-      default: return <HelpCircle className="h-5 w-5 text-slate-400" />;
-    }
-  };
-
-  const formattedMemory = estimatedMemoryBytes !== undefined 
-    ? formatBytes(estimatedMemoryBytes) 
-    : 'Tidak tersedia';
-
-  // Count unique data types
-  const typeSet = new Set(activeDataset.columns.map(c => c.type));
-  const uniqueTypeCount = typeSet.size;
+  const integrity = INTEGRITY[activeDataset.integrityStatus ?? 'UNKNOWN'] ?? INTEGRITY.UNKNOWN;
+  const typeCounts = new Map<DataType, number>();
+  for (const c of activeDataset.columns) typeCounts.set(c.type, (typeCounts.get(c.type) ?? 0) + 1);
+  const types = TYPE_ORDER.filter((t) => typeCounts.has(t));
+  const quality = stats ? getQualityFigures(stats, activeDataset.columnCount) : null;
+  const pending = <span className="text-slate-300">–</span>;
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">Ringkasan Dataset</h3>
-        <span className="flex items-center gap-1.5 text-xs text-slate-700 bg-slate-100 border border-slate-200/60 px-3 py-1 rounded-full font-medium">
-          <span className={`h-1.5 w-1.5 rounded-full inline-block ${integrityStatus === 'VALID' ? 'bg-emerald-500' : integrityStatus === 'WARNING' ? 'bg-amber-400' : 'bg-rose-500'}`} />
-          {activeDataset.name}
-        </span>
+    <section aria-label={`Ringkasan ${activeDataset.name}`}>
+      <StatStrip>
+        <StatCell label="Baris" value={formatNumber(activeDataset.rowCount, 0)}>
+          {activeDataset.estimatedMemoryBytes !== undefined ? `${formatBytes(activeDataset.estimatedMemoryBytes)} di memori` : null}
+        </StatCell>
+        <StatCell label="Kolom" value={formatNumber(activeDataset.columnCount, 0)}>
+          {types.length > 0 && (
+            <>
+              <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden="true">
+                {types.map((t) => (
+                  <span key={t} className={TYPE_STYLES[t].swatch} style={{ flexGrow: typeCounts.get(t) }} />
+                ))}
+              </div>
+              <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
+                {types.map((t) => (
+                  <li key={t} className="flex items-center gap-1.5">
+                    <span className={`h-2 w-2 rounded-[3px] ${TYPE_STYLES[t].swatch}`} aria-hidden="true" />
+                    {typeCounts.get(t)} {TYPE_STYLES[t].label.toLowerCase()}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </StatCell>
+        <StatCell label="Sel terisi" value={quality ? formatPercent(100 - quality.missingPct) : pending}>
+          {stats &&
+            (stats.totalEffectiveMissing > 0
+              ? `${formatNumber(stats.totalEffectiveMissing, 0)} dari ${formatNumber(quality!.totalCells, 0)} sel kosong`
+              : 'Tidak ada sel kosong')}
+        </StatCell>
+        <StatCell label="Baris duplikat" value={stats ? formatNumber(stats.duplicateOccurrences, 0) : pending}>
+          {quality && (stats!.duplicateOccurrences > 0 ? `${formatPercent(quality.duplicatePct)} dari semua baris` : 'Semua baris unik')}
+        </StatCell>
+      </StatStrip>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-slate-500">
+        <StatusBadge variant={integrity.variant} dot>
+          {integrity.label}
+        </StatusBadge>
+        {activeDataset.hasHeader === false ? 'Berkas dibaca tanpa baris header.' : 'Baris pertama dipakai sebagai nama kolom.'}
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <MetricCard
-          icon={<Rows className="h-5 w-5 text-sky-600" />}
-          iconBg="bg-sky-50 border border-sky-100/70"
-          label="Jumlah Baris"
-          description="Total record dalam dataset"
-          value={new Intl.NumberFormat('id-ID').format(rowCount)}
-          detail={`Estimasi memori: ${formattedMemory}`}
-        />
-        <MetricCard
-          icon={<Columns className="h-5 w-5 text-[#0F766E]" />}
-          iconBg="bg-teal-50 border border-teal-100/70"
-          label="Jumlah Kolom"
-          description="Total kolom dalam dataset"
-          value={new Intl.NumberFormat('id-ID').format(columnCount)}
-          detail={`${uniqueTypeCount} tipe data terdeteksi`}
-        />
-        <MetricCard
-          icon={<Layers className="h-5 w-5 text-emerald-600" />}
-          iconBg="bg-emerald-50 border border-emerald-100/70"
-          label="Tipe Data"
-          description="Distribusi tipe data per kolom"
-          value={String(uniqueTypeCount)}
-          detail={Array.from(typeSet).join(', ') || '—'}
-        />
-        <MetricCard
-          icon={getIntegrityIcon()}
-          iconBg={integrityStatus === 'VALID' ? 'bg-emerald-50 border border-emerald-100/70' : integrityStatus === 'WARNING' ? 'bg-amber-50 border border-amber-100/70' : 'bg-rose-50 border border-rose-100/70'}
-          label="Status File"
-          description={getIntegrityLabel()}
-          value={getIntegrityLabel()}
-          detail={getIntegrityLabel()}
-        />
-      </div>
-    </div>
+    </section>
   );
 }

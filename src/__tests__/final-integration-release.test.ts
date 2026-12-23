@@ -425,7 +425,7 @@ describe('TASK-QA-05 — Final Integration & Release Candidate Audit', () => {
       const imbalanceFinding = result.keyFindings.find((f) => f.id.includes('imbalance'));
       assert.ok(imbalanceFinding, 'Harus mendeteksi ketimpangan kategori 85%');
       assert.strictEqual(imbalanceFinding.numericalEvidence.value, 85);
-      assert.ok(imbalanceFinding.description.includes('85.0%'));
+      assert.ok(imbalanceFinding.description.includes('85%'));
     });
   });
 

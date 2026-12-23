@@ -35,9 +35,9 @@ export function DatasetPreview({ _testState }: { _testState?: Partial<StoreState
 
   if (isProcessing) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="bg-card border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200">
-          <div className="flex items-center gap-2 text-[#0f766e]">
+          <div className="flex items-center gap-2 text-brand">
             <Loader2 className="h-4 w-4 animate-spin" />
             <span className="text-sm font-semibold">Memproses Dataset</span>
           </div>
@@ -56,19 +56,19 @@ export function DatasetPreview({ _testState }: { _testState?: Partial<StoreState
 
   if (!activeDataset || datasetPreview.length === 0) {
     return (
-      <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-xs">
+      <div className="bg-card border border-slate-200 rounded-xl overflow-hidden shadow-xs">
         <div className="px-6 py-4 border-b border-slate-100">
-          <h3 className="text-base sm:text-lg font-bold text-slate-900">Preview Dataset</h3>
+          <h3 className="text-base sm:text-lg font-semibold text-slate-900">Preview Dataset</h3>
         </div>
         <div className="flex flex-col items-center justify-center py-16 text-center px-4">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100/70 mb-4 text-slate-400">
+          <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-slate-100/70 mb-4 text-slate-400">
             <FileSpreadsheet className="h-7 w-7 text-slate-400" />
           </div>
-          <h4 className="text-base font-bold text-slate-800 mb-1">
+          <h4 className="text-base font-semibold text-slate-800 mb-1">
             Belum Ada Data untuk Ditampilkan
             <span className="sr-only">Belum Ada Pratinjau Data</span>
           </h4>
-          <p className="text-xs sm:text-sm text-slate-500 max-w-sm leading-relaxed">
+          <p className="text-[13px] sm:text-sm text-slate-500 max-w-sm leading-relaxed">
             Unggah dataset Anda untuk melihat pratinjau data di sini.
           </p>
         </div>
@@ -79,11 +79,11 @@ export function DatasetPreview({ _testState }: { _testState?: Partial<StoreState
   const columns = activeDataset.columns;
 
   return (
-    <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-xs">
+    <div className="bg-card border border-slate-200 rounded-xl overflow-hidden shadow-xs">
       <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-            <FileSpreadsheet className="h-4 w-4 text-[#0f766e]" />
+            <FileSpreadsheet className="h-4 w-4 text-brand" />
             {activeDataset.name}
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -109,15 +109,15 @@ export function DatasetPreview({ _testState }: { _testState?: Partial<StoreState
                       <div className="font-semibold text-slate-800 flex items-center gap-1.5">
                         <span className="truncate max-w-[180px]" title={col.name}>{col.name}</span>
                         {col.profile?.isIdentifier && (
-                          <span className="text-[10px] uppercase font-bold bg-slate-200 text-slate-600 px-1 rounded-sm" title={col.profile.formatWarning || 'Identifier terdeteksi'}>ID</span>
+                          <span className="text-[11px] font-medium bg-slate-200 text-slate-600 px-1 rounded-sm" title={col.profile.formatWarning || 'Identifier terdeteksi'}>ID</span>
                         )}
                       </div>
                       
                       <select 
-                        className={`text-xs py-1 px-1.5 rounded border outline-none cursor-pointer transition-colors focus:ring-2 focus:ring-[#0f766e]/40 ${
+                        className={`text-xs py-1 px-1.5 rounded border outline-none cursor-pointer transition-colors focus:ring-2 focus:ring-brand/40 ${
                           isOverridden 
                             ? 'bg-amber-50 border-amber-300 text-amber-900' 
-                            : 'bg-white border-slate-200 text-slate-600'
+                            : 'bg-card border-slate-200 text-slate-600'
                         }`}
                         value={col.type}
                         onChange={(e) => overrideColumnType(col.id, e.target.value as DataType)}
@@ -129,12 +129,12 @@ export function DatasetPreview({ _testState }: { _testState?: Partial<StoreState
                       </select>
                       
                       {col.profile?.regionalFormat && (
-                        <span className="text-[10px] text-slate-400 italic">
+                        <span className="text-[11px] text-slate-400 italic">
                           {col.profile.regionalFormat}
                         </span>
                       )}
                       {col.profile?.formatWarning && !col.profile.isIdentifier && (
-                        <span className="text-[10px] text-amber-600 italic">
+                        <span className="text-[11px] text-amber-600 italic">
                           {col.profile.formatWarning}
                         </span>
                       )}

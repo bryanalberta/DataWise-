@@ -4,13 +4,19 @@
   <img src="public/brand/datawise-logo.svg" alt="DataWise Logo" width="280" />
   <p><strong>A modern, privacy-first data analytics workspace for profiling, cleaning, visualizing, and understanding datasets locally in your browser.</strong></p>
 
-  [![Tests](https://img.shields.io/badge/tests-392%20passed-0f766e?style=flat-square)](src/__tests__)
+  [![Tests](https://img.shields.io/badge/tests-405%20passed-2b50d8?style=flat-square)](src/__tests__)
   [![TypeScript](https://img.shields.io/badge/typescript-strict%205.x-0284c7?style=flat-square)](tsconfig.json)
   [![Next.js](https://img.shields.io/badge/next.js-16.4%20(App%20Router)-black?style=flat-square)](next.config.ts)
   [![Zero Server](https://img.shields.io/badge/privacy-100%25%20client--side-0d9488?style=flat-square)](#privacy--zero-server-architecture)
   [![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg?style=flat-square)](LICENSE)
   [![Static Export](https://img.shields.io/badge/build-static%20export-slate?style=flat-square)](next.config.ts)
 </div>
+
+![DataWise home with a loaded dataset](docs/design/screenshots/beranda.png)
+
+| Data Explorer | Dark mode |
+|---|---|
+| ![Dataset page with filters and distribution chart](docs/design/screenshots/dataset.png) | ![Home in dark mode](docs/design/screenshots/beranda-gelap.png) |
 
 ---
 
@@ -27,16 +33,21 @@ Built with Next.js App Router, React 19, TypeScript, Tailwind CSS, and Web Worke
 DataWise organizes data workflows into eight dedicated workspaces:
 
 ### 1. Ingestion & Overview (`/`)
-- **Drag-and-Drop Ingestion:** Support for CSV, TSV, and Excel (`.xlsx`) files.
+- **Drag-and-Drop Ingestion:** Support for CSV, TSV, and Excel (`.xlsx`, `.xls`) files.
+- **Sample Datasets:** Three built-in datasets (retail sales, Titanic, Iris) to try the app without a file.
+- **Dashboard:** After loading, the home page charts the main metric over time, the main category, and the least complete columns.
+- **Unsaved Data Warning:** The browser asks before a reload discards the dataset held in memory.
 - **Delimiter Detection:** Automatic delimiter detection with manual override options (comma `,`, semicolon `;`, tab `\t`).
 - **Headerless CSV Support:** Toggle first-row header parsing (`hasHeader: true/false`). Retains 100% of row observations on headerless datasets (e.g. `steam-200k.csv`).
 - **Worksheet Selector:** Interactive sheet selector for multi-sheet Excel workbooks.
 - **Immediate Metadata:** Real-time calculation of row counts, column counts, memory estimation, and structural integrity status.
 
 ### 2. Interactive Data Grid (`/dataset`)
-- **Virtualized Windowing:** High-performance DOM virtualization (`ROW_HEIGHT = 40`, `CHUNK_SIZE = 60`) supporting large datasets (200,000+ rows) at a consistent 60 FPS.
+- **Virtualized Windowing:** High-performance DOM virtualization (`ROW_HEIGHT = 34`, `CHUNK_SIZE = 90`) supporting large datasets (200,000+ rows) at a consistent 60 FPS.
+- **Filter Rail:** Per-column filters with a live count for every value, plus ranges for numbers and dates. Counts follow the other active filters.
+- **Distribution Strip:** A bar chart above the table; click or drag its bars to filter by date or value range.
 - **Multi-Type Sorting:** Type-aware sorting (Numeric, Text, Boolean, DateTime) with stable tie-breaking and explicit *nulls last* handling in both ascending and descending directions.
-- **Global Search & Column Filtering:** Real-time multi-column text search and 10 column-level filter operators (`contains`, `startsWith`, `endsWith`, `equals`, `gt`, `gte`, `lt`, `lte`, `isEmpty`, `isNotEmpty`).
+- **Global Search & Column Filtering:** Real-time multi-column text search and 12 column-level filter operators (`in`, `between`, `contains`, `startsWith`, `endsWith`, `equals`, `gt`, `gte`, `lt`, `lte`, `isEmpty`, `isNotEmpty`).
 - **Column Type Override:** Ability to manually override inferred column data types directly within the interface.
 
 ### 3. Dataset Intelligence (`/insight`)
@@ -44,7 +55,7 @@ DataWise organizes data workflows into eight dedicated workspaces:
   - `EVENT_LOG`, `TRANSACTION`, `CUSTOMER_RECORDS`, `PRODUCT_CATALOG`, `SURVEY_RESPONSES`, `TIME_SERIES`, `GENERAL_TABULAR`, `UNCLASSIFIED`.
 - **Semantic Column Roles:** Automatic classification across 12 semantic roles (Identifier, Label, Category, DateTime, Numeric Metric, Currency, Percentage, Duration, Boolean, Free Text, Constant, Unknown) with uniqueness ratios and sample evidence.
 - **Structural Key Findings:** Detection of high missing rates (>20%), constant columns (100% identical), extreme category imbalance (>80%), and primary key candidates.
-- **Actionable Next Steps:** Direct contextual recommendations linked to visualization, statistics, and cleaning actions.
+- **Actionable Next Steps:** Each chart recommendation opens the Visualization Studio with that chart already configured.
 
 ### 4. Data Quality Profiling (`/profiling`)
 - **Integrity Score:** Composite data quality score (0–100) assessing overall cleanliness.
@@ -54,11 +65,12 @@ DataWise organizes data workflows into eight dedicated workspaces:
 - **Column Schema Audit:** Per-column missing percentages with visual micro-progress bars and type inference confidence ratings.
 
 ### 5. Descriptive Statistics (`/analisis`)
-- **13 Numerical Metrics:** 
+- **13 Numerical Metrics:**
+  - Counts: Valid values, Missing values, Sum.
   - Central tendency: Mean, Median (Linear Type-7 interpolation), Mode (deterministic multimodal tie-breaking).
-  - Dispersion: Variance ($s^2$, Bessel correction $ddof=1$), Standard Deviation ($s$), Min, Max, Range, Interquartile Range (IQR).
+  - Dispersion: Variance ($s^2$, Bessel correction $ddof=1$), Standard Deviation ($s$), Min, Max, Interquartile Range (IQR).
   - Percentiles: 25th percentile (Q1), 75th percentile (Q3).
-  - Distribution shape: Sample Skewness, Sample Kurtosis (Fisher-Pearson).
+- **Mini Histograms:** The distribution of each numeric column, drawn above its statistics.
 - **6 Categorical Metrics:** Count ($N$), Unique values, Missing count, Top frequent value, Top value frequency, Top value percentage.
 - **Mathematical Integrity:** Verified against Python 3.13 / NumPy 2.3 / Pandas 2.3 gold standard fixtures with absolute tolerance $\Delta < 1 \times 10^{-12}$.
 - **Interactive Modals & Transpose:** Categorical frequency distribution breakdown modal with keyboard ESC navigation, plus row/column transpose toggle.
@@ -76,11 +88,12 @@ DataWise organizes data workflows into eight dedicated workspaces:
 
 ### 7. Visualization Studio (`/visualisasi`)
 - **Four High-Resolution Chart Types:**
-  - *Bar Chart:* Category aggregation (COUNT, SUM, MEAN) with automatic handling for high cardinality (>20 categories grouped into `(Other)`).
+  - *Bar Chart:* Category aggregation (COUNT, SUM, MEAN) with automatic handling for high cardinality (more than 15 categories are grouped as "Lainnya").
   - *Histogram:* Configurable linear binning (2–50 bins) with zero-variance edge case handling.
-  - *Line Chart:* Sequential observation ordering with explicit null-value policy (`connectNulls={false}`).
+  - *Line Chart:* Values grouped per day, week, month, quarter, or year (total, average, or row count), with gaps left visible.
   - *Scatter Plot:* Paired X-Y numeric evaluation with transparent point sampling disclosure when $N > 2,500$.
-- **Accessible Palette:** Okabe-Ito color-blind friendly palette accented by Deep Steel Teal (`#0F766E`).
+- **Accessible Palette:** One cobalt accent (`#2B50D8`) and chart colors checked for color-vision deficiency in light and dark mode.
+- **Table View:** Every chart can also be read as a table.
 - **Client-Side PNG Export:** High-DPI canvas rendering (2x Retina scale) with PNG magic-byte signature validation.
 
 ### 8. Dataset Export Studio (`/ekspor`)
@@ -178,7 +191,7 @@ To guarantee a responsive 60 FPS interface, all CPU-intensive operations run in 
 DataWise includes a comprehensive validation suite:
 
 ```bash
-# Run all 392 automated test suites (100% pass rate)
+# Run all 405 automated tests
 npm test
 
 # Run TypeScript strict typecheck (0 errors)
@@ -213,7 +226,7 @@ DataWise/
 │   ├── generate-statistics-gold-standard.py # Python 3.13 / NumPy / Pandas verification script
 │   └── serve-out.mjs           # Zero-dependency local server for static export verification
 ├── src/
-│   ├── __tests__/              # 103 test suites covering all features, benchmarks, and regression
+│   ├── __tests__/              # Tests covering all features, benchmarks, and regression
 │   │   └── fixtures/           # Verified static fixtures (iris.csv, titanic.csv, etc.)
 │   ├── app/                    # Next.js App Router (8 application workspaces)
 │   │   ├── analisis/           # Descriptive statistics workspace
@@ -228,7 +241,10 @@ DataWise/
 │   │   └── page.tsx            # Home ingestion workspace
 │   ├── components/             # Reusable UI components
 │   │   ├── brand/              # React SVG components (DataWiseLogo, BrandMark)
-│   │   ├── common/             # Shared layout components (MetricCard, StatusBadge, EmptyState)
+│   │   ├── common/             # Shared components (PageHeader, StatusBadge, EmptyState)
+│   │   ├── charts/             # Chart rendering shared by Home and Visualisasi
+│   │   ├── grid/               # Filter rail and distribution strip
+│   │   ├── workspace/          # Home dashboard, command palette, theme toggle
 │   │   └── ui/                 # Base UI primitives
 │   ├── lib/                    # Core business logic engines
 │   │   ├── chart-engine.ts     # Visual aggregation, binning, and sampling logic
@@ -276,10 +292,20 @@ DataWise has completed all planned phases defined in the Product Requirements Do
 - **Phase 6:** Release Candidate & Repository Publication Preparation (`TASK-QA-05`, `TASK-GH-01`)
 
 ### Test Coverage Summary:
-- **392 automated test assertions** across 103 test suites (`npm test`).
+- **405 automated tests** (`npm test`).
 - **0 TypeScript compilation errors** under strict mode (`npm run typecheck`).
 - **0 ESLint errors** (`npm run lint`).
 - **11/11 static pages prerendered** successfully (`npm run build`).
+
+---
+
+## Design Credits
+
+The interface was rebuilt for DataWise, with layout ideas from two MIT-licensed projects:
+- [Studio Admin](https://github.com/arhamkhnz/next-shadcn-admin-dashboard) by arhamkhnz: overall layout.
+- [data-table-filters](https://github.com/openstatusHQ/data-table-filters) by OpenStatus: the Dataset page.
+
+See [docs/design/DESIGN-SYSTEM.md](docs/design/DESIGN-SYSTEM.md) for tokens and usage rules.
 
 ---
 

@@ -18580,12 +18580,12 @@
     var C = 0, R = 0, col = "A";
     var refguess = { s: { r: 2e6, c: 2e6 }, e: { r: 0, c: 0 } };
     (data.match(/<c:numCache>[\s\S]*?<\/c:numCache>/gm) || []).forEach(function(nc) {
-      var cache = parse_Cache(nc);
+      var cache2 = parse_Cache(nc);
       refguess.s.r = refguess.s.c = 0;
       refguess.e.c = C;
       col = encode_col(C);
-      cache[0].forEach(function(n, i) {
-        cs[col + encode_row(i)] = { t: "n", v: n, z: cache[1] };
+      cache2[0].forEach(function(n, i) {
+        cs[col + encode_row(i)] = { t: "n", v: n, z: cache2[1] };
         R = i;
       });
       if (refguess.e.r < R) refguess.e.r = R;
@@ -32604,6 +32604,127 @@
     };
   }
 
+  // src/lib/date-utils.ts
+  var YMD = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?/;
+  var NUMERIC_DATE = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[T ,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/;
+  function toUtc(y, m, d, time) {
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const ms = Date.UTC(y, m - 1, d, Number(time[0] ?? 0), Number(time[1] ?? 0), Number(time[2] ?? 0));
+    return new Date(ms).getUTCDate() === d ? ms : null;
+  }
+  function parseDate2(value, monthFirst = false) {
+    if (value === null || value === void 0) return null;
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.getTime();
+    const text = String(value).trim();
+    if (text === "") return null;
+    const ymd = YMD.exec(text);
+    if (ymd) return toUtc(+ymd[1], +ymd[2], +ymd[3], ymd.slice(4));
+    const nd = NUMERIC_DATE.exec(text);
+    if (nd) {
+      const [a, b] = [+nd[1], +nd[2]];
+      return monthFirst ? toUtc(+nd[3], a, b, nd.slice(4)) : toUtc(+nd[3], b, a, nd.slice(4));
+    }
+    const parsed = Date.parse(text);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  function createDateParser(values) {
+    let monthFirst = false;
+    for (const value of values) {
+      const m = NUMERIC_DATE.exec(String(value ?? "").trim());
+      if (!m) continue;
+      if (+m[1] > 12) break;
+      if (+m[2] > 12) {
+        monthFirst = true;
+        break;
+      }
+    }
+    return (value) => parseDate2(value, monthFirst);
+  }
+  var DAY = 864e5;
+  function toIsoDay(ms) {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+  function bucketStart(ms, bucket) {
+    const d = new Date(ms);
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth();
+    switch (bucket) {
+      case "day":
+        return Date.UTC(y, m, d.getUTCDate());
+      case "week":
+        return Date.UTC(y, m, d.getUTCDate() - (d.getUTCDay() + 6) % 7);
+      case "month":
+        return Date.UTC(y, m, 1);
+      case "quarter":
+        return Date.UTC(y, m - m % 3, 1);
+      case "year":
+        return Date.UTC(y, 0, 1);
+    }
+  }
+  function nextBucket(start, bucket) {
+    const d = new Date(start);
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth();
+    switch (bucket) {
+      case "day":
+        return start + DAY;
+      case "week":
+        return start + 7 * DAY;
+      case "month":
+        return Date.UTC(y, m + 1, 1);
+      case "quarter":
+        return Date.UTC(y, m + 3, 1);
+      case "year":
+        return Date.UTC(y + 1, 0, 1);
+    }
+  }
+  function pickBucket(min, max, maxBuckets = 60) {
+    const days2 = (max - min) / DAY;
+    if (days2 <= Math.min(45, maxBuckets)) return "day";
+    if (days2 / 7 <= Math.min(30, maxBuckets)) return "week";
+    if (days2 / 30.4 <= maxBuckets) return "month";
+    if (days2 / 91.3 <= maxBuckets) return "quarter";
+    return "year";
+  }
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  function formatBucket(start, bucket) {
+    const d = new Date(start);
+    const y = d.getUTCFullYear();
+    const month = MONTHS[d.getUTCMonth()];
+    switch (bucket) {
+      case "day":
+      case "week":
+        return `${d.getUTCDate()} ${month} ${y}`;
+      case "month":
+        return `${month} ${y}`;
+      case "quarter":
+        return `K${Math.floor(d.getUTCMonth() / 3) + 1} ${y}`;
+      case "year":
+        return String(y);
+    }
+  }
+
+  // src/lib/format.ts
+  var cache = /* @__PURE__ */ new Map();
+  function formatter(key, options) {
+    let f = cache.get(key);
+    if (!f) {
+      f = new Intl.NumberFormat("id-ID", options);
+      cache.set(key, f);
+    }
+    return f;
+  }
+  function formatNumber(value, maxDecimals = 2) {
+    return formatter(`n${maxDecimals}`, { maximumFractionDigits: maxDecimals }).format(value);
+  }
+  function formatCompact(value) {
+    if (Math.abs(value) < 1e4) return formatNumber(value, 2);
+    return formatter("c", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+  }
+  function formatPercent(value, maxDecimals = 1) {
+    return `${formatNumber(value, maxDecimals)}%`;
+  }
+
   // src/lib/data-grid-engine.ts
   function isMissingValue(val, treatWhitespaceAsMissing = true) {
     if (isNativeMissing(val)) return true;
@@ -32623,13 +32744,16 @@
     }
     return false;
   }
-  function matchesColumnFilter(val, filter, columnType = "Text", treatWhitespaceAsMissing = true) {
+  function matchesColumnFilter(val, filter, columnType = "Text", treatWhitespaceAsMissing = true, parseDateCell = parseDate2) {
     const missing = isMissingValue(val, treatWhitespaceAsMissing);
     if (filter.operator === "isEmpty") {
       return missing;
     }
     if (filter.operator === "isNotEmpty") {
       return !missing;
+    }
+    if (filter.operator === "in") {
+      return (filter.values ?? []).includes(missing ? "" : String(val).trim());
     }
     if (missing) {
       return false;
@@ -32715,9 +32839,109 @@
         }
         return String(val).localeCompare(filterValTrimmed) <= 0;
       }
+      case "between": {
+        const [min = "", max = ""] = filter.values ?? [];
+        if (columnType === "DateTime") {
+          const time = parseDateCell(val);
+          if (time === null) return false;
+          const day = toIsoDay(time);
+          return (min === "" || day >= min) && (max === "" || day <= max);
+        }
+        const num = parseNumericValue(val);
+        if (num === null) return false;
+        const lo = min === "" ? null : parseNumericValue(min);
+        const hi = max === "" ? null : parseNumericValue(max);
+        return (lo === null || num >= lo) && (hi === null || num <= hi);
+      }
       default:
         return true;
     }
+  }
+  var MAX_FACET_VALUES = 50;
+  var DISTRIBUTION_BINS = 40;
+  function summarizeFacet(rows, allRows, columnId, type, treatWhitespaceAsMissing) {
+    const counts = /* @__PURE__ */ new Map();
+    for (const row of allRows) {
+      const val = row[columnId];
+      if (!isMissingValue(val, treatWhitespaceAsMissing)) counts.set(String(val).trim(), 0);
+    }
+    let missing = 0;
+    for (const row of rows) {
+      const val = row[columnId];
+      if (isMissingValue(val, treatWhitespaceAsMissing)) {
+        missing++;
+        continue;
+      }
+      const key = String(val).trim();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    let min;
+    let max;
+    if (type === "Numeric") {
+      for (const key of counts.keys()) {
+        const n = parseNumericValue(key);
+        if (n === null) continue;
+        if (min === void 0 || n < min) min = n;
+        if (max === void 0 || n > max) max = n;
+      }
+    }
+    const values = type === "Numeric" || type === "DateTime" ? [] : Array.from(counts, ([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value)).slice(0, MAX_FACET_VALUES);
+    return { columnId, values, uniqueCount: counts.size, missing, min, max };
+  }
+  function buildDistribution(rows, allRows, columnId, type, parseDateCell) {
+    const isTime = type === "DateTime";
+    const read = (row) => isTime ? parseDateCell(row[columnId]) : isMissingValue(row[columnId]) ? null : parseNumericValue(row[columnId]);
+    let min = Infinity;
+    let max = -Infinity;
+    for (const row of allRows) {
+      const v = read(row);
+      if (v === null) continue;
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    if (min === Infinity || min === max) return void 0;
+    if (isTime) {
+      const bucket = pickBucket(min, max);
+      const counts2 = /* @__PURE__ */ new Map();
+      for (const row of rows) {
+        const v = read(row);
+        if (v === null) continue;
+        const key = bucketStart(v, bucket);
+        counts2.set(key, (counts2.get(key) ?? 0) + 1);
+      }
+      const bins = [];
+      const last = bucketStart(max, bucket);
+      for (let s = bucketStart(min, bucket); s <= last; s = nextBucket(s, bucket)) {
+        bins.push({
+          from: toIsoDay(s),
+          to: toIsoDay(nextBucket(s, bucket) - 1),
+          label: formatBucket(s, bucket),
+          count: counts2.get(s) ?? 0
+        });
+      }
+      return { columnId, kind: "time", bins };
+    }
+    const integers = allRows.every((row) => {
+      const v = read(row);
+      return v === null || Number.isInteger(v);
+    });
+    const width = integers ? Math.max(1, Math.ceil((max - min + 1) / DISTRIBUTION_BINS)) : (max - min) / DISTRIBUTION_BINS;
+    const binCount = integers ? Math.ceil((max - min + 1) / width) : DISTRIBUTION_BINS;
+    const counts = new Array(binCount).fill(0);
+    for (const row of rows) {
+      const v = read(row);
+      if (v !== null) counts[Math.min(binCount - 1, Math.floor((v - min) / width))]++;
+    }
+    return {
+      columnId,
+      kind: "number",
+      bins: counts.map((count, i) => {
+        const from = min + i * width;
+        const to = integers ? from + width - 1 : i === binCount - 1 ? max : from + width;
+        const label = from === to ? formatCompact(from) : `${formatCompact(from)} \u2013 ${formatCompact(to)}`;
+        return { from: String(from), to: String(to), label, count };
+      })
+    };
   }
   function compareRows(rowA, rowB, sortConfig, columnTypes = {}, treatWhitespaceAsMissing = true) {
     const colId = sortConfig.columnId;
@@ -32774,8 +32998,49 @@
       searchQuery = "",
       filters = [],
       columnTypes = {},
-      treatWhitespaceAsMissing = true
+      treatWhitespaceAsMissing = true,
+      facetColumns,
+      distributionColumn
     } = options;
+    const dateParsers = /* @__PURE__ */ new Map();
+    const dateParserFor = (columnId) => {
+      let parser = dateParsers.get(columnId);
+      if (!parser) {
+        parser = createDateParser(rawData.map((row) => row[columnId]));
+        dateParsers.set(columnId, parser);
+      }
+      return parser;
+    };
+    const passes = (row, filter) => {
+      const type = columnTypes[filter.columnId] || "Text";
+      return matchesColumnFilter(
+        row[filter.columnId],
+        filter,
+        type,
+        treatWhitespaceAsMissing,
+        type === "DateTime" && filter.operator === "between" ? dateParserFor(filter.columnId) : void 0
+      );
+    };
+    let summary = {};
+    if (facetColumns || distributionColumn) {
+      const searched = searchQuery.trim() === "" ? rawData : rawData.filter((row) => matchesGlobalSearch(row, searchQuery, treatWhitespaceAsMissing));
+      const rowsWithout = (columnId) => {
+        const others = filters.filter((f) => f.columnId !== columnId);
+        return others.length === 0 ? searched : searched.filter((row) => others.every((f) => passes(row, f)));
+      };
+      summary = {
+        facets: facetColumns?.map(
+          (id) => summarizeFacet(rowsWithout(id), rawData, id, columnTypes[id] || "Text", treatWhitespaceAsMissing)
+        ),
+        distribution: distributionColumn ? buildDistribution(
+          rowsWithout(distributionColumn),
+          rawData,
+          distributionColumn,
+          columnTypes[distributionColumn] || "Text",
+          dateParserFor(distributionColumn)
+        ) : void 0
+      };
+    }
     const totalRows = rawData.length;
     const hasSearch = searchQuery.trim().length > 0;
     const hasFilters = filters.length > 0;
@@ -32796,7 +33061,8 @@
         totalRows,
         matchedRows: totalRows,
         offset: boundedOffset2,
-        limit
+        limit,
+        ...summary
       };
     }
     const filtered = [];
@@ -32806,16 +33072,7 @@
         continue;
       }
       if (hasFilters) {
-        let passedAll = true;
-        for (const filter of filters) {
-          const val = row[filter.columnId];
-          const type = columnTypes[filter.columnId] || "Text";
-          if (!matchesColumnFilter(val, filter, type, treatWhitespaceAsMissing)) {
-            passedAll = false;
-            break;
-          }
-        }
-        if (!passedAll) continue;
+        if (!filters.every((filter) => passes(row, filter))) continue;
       }
       filtered.push({
         ...row,
@@ -32835,7 +33092,8 @@
       totalRows,
       matchedRows,
       offset: boundedOffset,
-      limit
+      limit,
+      ...summary
     };
   }
 
@@ -32956,12 +33214,12 @@
           }
         }
         const isAllCols = !step.targetColumns || step.targetColumns.length === 0 || step.targetColumns.length === columns.length;
-        const targetDesc = isAllCols ? "seluruh kolom" : `kolom terpilih (${targetColumns.map((c) => c.name).join(", ")})`;
+        const targetDesc = isAllCols ? "kolom mana pun" : `kolom ${targetColumns.map((c) => c.name).join(", ")}`;
         return {
           canApply: true,
           impactedRows: droppedCount,
           impactedCells: 0,
-          summaryMessage: droppedCount > 0 ? `Akan menghapus ${droppedCount} baris yang memiliki nilai kosong pada ${targetDesc}. Sisa baris: ${totalRows - droppedCount}.` : `Tidak ada baris dengan nilai kosong pada ${targetDesc}. Tidak ada baris yang akan dihapus.`
+          summaryMessage: droppedCount > 0 ? `${formatNumber(droppedCount, 0)} baris dengan sel kosong di ${targetDesc} akan dihapus. Tersisa ${formatNumber(totalRows - droppedCount, 0)} baris.` : `Tidak ada baris dengan sel kosong di ${targetDesc}.`
         };
       }
       case "IMPUTE_MISSING": {
@@ -32990,7 +33248,7 @@
             canApply: true,
             impactedRows: 0,
             impactedCells: 0,
-            summaryMessage: `Kolom '${col.name}' tidak memiliki nilai kosong (0 missing). Tidak ada sel yang perlu diimputasi.`
+            summaryMessage: `Kolom '${col.name}' tidak memiliki nilai kosong. Tidak ada yang perlu diisi.`
           };
         }
         if (validRawValues.length === 0 && step.method !== "FixedValue") {
@@ -33034,7 +33292,7 @@
             impactedRows: 0,
             impactedCells: missingCount,
             replacementValue: meanVal,
-            summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan Mean: ${meanVal.toFixed(4)}.`
+            summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan rata-rata: ${formatNumber(meanVal, 4)}.`
           };
         }
         if (step.method === "Median") {
@@ -33077,7 +33335,7 @@
             impactedRows: 0,
             impactedCells: missingCount,
             replacementValue: medianVal,
-            summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan Median: ${medianVal.toFixed(4)}.`
+            summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan median: ${formatNumber(medianVal, 4)}.`
           };
         }
         if (step.method === "Mode") {
@@ -33093,7 +33351,7 @@
                 canApply: false,
                 impactedRows: 0,
                 impactedCells: missingCount,
-                summaryMessage: `Seluruh observasi pada kolom '${col.name}' bernilai unik (${nums.length} nilai unik). Tidak ada modus untuk imputasi.`,
+                summaryMessage: `Seluruh observasi pada kolom '${col.name}' bernilai unik (${nums.length} nilai unik). Tidak ada modus yang bisa dipakai.`,
                 error: `Tidak ada modus.`
               };
             }
@@ -33106,7 +33364,7 @@
               impactedRows: 0,
               impactedCells: missingCount,
               replacementValue: modeResult.selectedMode,
-              summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan Modus: ${modeResult.selectedMode}${tieMsg}.`
+              summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan modus: ${typeof modeResult.selectedMode === "number" ? formatNumber(modeResult.selectedMode, 4) : modeResult.selectedMode}${tieMsg}.`
             };
           } else {
             const strVals = validRawValues.map((v) => String(v));
@@ -33116,7 +33374,7 @@
                 canApply: false,
                 impactedRows: 0,
                 impactedCells: missingCount,
-                summaryMessage: `Seluruh observasi pada kolom '${col.name}' bernilai unik (${strVals.length} nilai unik). Tidak ada modus untuk imputasi.`,
+                summaryMessage: `Seluruh observasi pada kolom '${col.name}' bernilai unik (${strVals.length} nilai unik). Tidak ada modus yang bisa dipakai.`,
                 error: `Tidak ada modus.`
               };
             }
@@ -33129,7 +33387,7 @@
               impactedRows: 0,
               impactedCells: missingCount,
               replacementValue: modeResult.selectedMode,
-              summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan Modus: "${modeResult.selectedMode}"${tieMsg}.`
+              summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan modus: "${modeResult.selectedMode}"${tieMsg}.`
             };
           }
         }
@@ -33159,7 +33417,7 @@
               impactedRows: 0,
               impactedCells: missingCount,
               replacementValue: num,
-              summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan nilai tetap: ${num}.`
+              summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan ${formatNumber(num, 4)}.`
             };
           }
           if (col.type === "Boolean") {
@@ -33179,7 +33437,7 @@
               impactedRows: 0,
               impactedCells: missingCount,
               replacementValue: bVal,
-              summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan nilai tetap boolean: ${bVal}.`
+              summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan nilai tetap boolean: ${bVal}.`
             };
           }
           const strVal = String(step.fixedValue);
@@ -33188,14 +33446,14 @@
             impactedRows: 0,
             impactedCells: missingCount,
             replacementValue: strVal,
-            summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan nilai tetap: "${strVal}".`
+            summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan nilai tetap: "${strVal}".`
           };
         }
         return {
           canApply: false,
           impactedRows: 0,
           impactedCells: 0,
-          summaryMessage: `Metode imputasi '${step.method}' tidak dikenali.`,
+          summaryMessage: `Cara pengisian '${step.method}' tidak dikenali.`,
           error: `Metode tidak valid.`
         };
       }
@@ -33222,7 +33480,7 @@
           canApply: true,
           impactedRows: duplicateCount,
           impactedCells: 0,
-          summaryMessage: duplicateCount > 0 ? `Akan menghapus ${duplicateCount} baris duplikat persis (kemunculan pertama dipertahankan). Sisa baris: ${totalRows - duplicateCount}.` : `Tidak ditemukan baris duplikat persis. Dataset sudah 100% unik.`
+          summaryMessage: duplicateCount > 0 ? `${formatNumber(duplicateCount, 0)} baris kembar akan dihapus, kemunculan pertamanya tetap ada. Tersisa ${formatNumber(totalRows - duplicateCount, 0)} baris.` : `Tidak ada baris yang kembar persis.`
         };
       }
       case "TRIM_WHITESPACE": {
@@ -33250,7 +33508,7 @@
           canApply: true,
           impactedRows: 0,
           impactedCells: dirtyCellCount,
-          summaryMessage: dirtyCellCount > 0 ? `Akan menghapus spasi awal/akhir pada ${dirtyCellCount} sel teks.` : `Tidak ada sel teks dengan spasi berlebih pada awal atau akhir.`
+          summaryMessage: dirtyCellCount > 0 ? `Spasi di awal atau akhir ${formatNumber(dirtyCellCount, 0)} sel teks akan dihapus.` : `Tidak ada sel teks dengan spasi di awal atau akhir.`
         };
       }
       case "DROP_COLUMN": {
@@ -33770,6 +34028,64 @@
       isConstant: false
     };
   }
+  function aggregateByPeriod(data, xCol, yCol, requested, aggregation) {
+    const parse = createDateParser(data.map((row) => getCellValue(row, xCol)));
+    const pairs = [];
+    let missingCount = 0;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const row of data) {
+      const time = parse(getCellValue(row, xCol));
+      const rawY = getCellValue(row, yCol);
+      const y = isNativeMissing(rawY) ? null : parseNumericValue(rawY);
+      if (time === null || y === null) {
+        missingCount++;
+        continue;
+      }
+      pairs.push({ time, y });
+      if (time < min) min = time;
+      if (time > max) max = time;
+    }
+    const base = {
+      type: "LINE",
+      yColumn: yCol.name,
+      xColumn: xCol.name,
+      totalPoints: data.length,
+      isSampled: false,
+      validCount: pairs.length,
+      missingCount,
+      aggregation
+    };
+    if (pairs.length === 0) return { ...base, data: [], displayedPoints: 0 };
+    const autoBucket = pickBucket(min, max);
+    const bucket = requested === "auto" || (max - min) / (requested === "day" ? 864e5 : 7 * 864e5) > 2e3 ? autoBucket : requested;
+    const groups = /* @__PURE__ */ new Map();
+    for (const { time, y } of pairs) {
+      const key = bucketStart(time, bucket);
+      const g = groups.get(key);
+      if (g) {
+        g.sum += y;
+        g.n++;
+      } else {
+        groups.set(key, { sum: y, n: 1 });
+      }
+    }
+    const points = [];
+    const last = bucketStart(max, bucket);
+    for (let start = bucketStart(min, bucket); start <= last; start = nextBucket(start, bucket)) {
+      const g = groups.get(start);
+      let y;
+      if (aggregation === "COUNT") y = g?.n ?? 0;
+      else if (aggregation === "SUM") y = g?.sum ?? 0;
+      else y = g ? g.sum / g.n : null;
+      points.push({
+        index: points.length + 1,
+        x: formatBucket(start, bucket),
+        y: y === null ? null : Number(y.toFixed(4))
+      });
+    }
+    return { ...base, data: points, displayedPoints: points.length, timeBucket: bucket };
+  }
   function generateLineChartData(data, columns, config) {
     const yCol = findColumn(columns, config.yColumn);
     if (!yCol) {
@@ -33781,6 +34097,9 @@
     let xCol;
     if (config.xColumn) {
       xCol = findColumn(columns, config.xColumn);
+    }
+    if (xCol && config.timeBucket) {
+      return aggregateByPeriod(data, xCol, yCol, config.timeBucket, config.aggregation ?? "MEAN");
     }
     const totalPoints = data.length;
     const maxAllowedPoints = Math.max(500, config.maxPoints ?? 2e3);
@@ -34022,7 +34341,8 @@
   var NAME_LABEL_REGEX = /(^|_|\b)(name|nama|title|judul|label|item|product|produk|game|app|artist|album|kota|city|country|negara)($|_|\b)/i;
   var DATE_NAME_REGEX = /(^|_|\b)(date|tanggal|time|waktu|timestamp|created|updated|year|tahun|month|bulan|day|hari)($|_|\b)/i;
   var CATEGORY_NAME_REGEX = /(^|_|\b)(type|tipe|category|kategori|status|genre|class|grade|level|behavior|action|aktivitas|peran|role|gender|jenis_kelamin|kelompok)($|_|\b)/i;
-  var CURRENCY_NAME_REGEX = /(^|_|\b)(price|harga|cost|biaya|salary|gaji|revenue|pendapatan|nominal|fare|tarif|amount|total_amount|bayar|ongkos)($|_|\b)/i;
+  var CURRENCY_NAME_REGEX = /(^|_|\b)(price|harga|cost|biaya|salary|gaji|revenue|pendapatan|nominal|fare|tarif|amount|total_amount|bayar|ongkos|omzet|omset|profit|laba|sales|penjualan|rupiah|idr|rp|usd)($|_|\b)/i;
+  var MEASURE_NAME_REGEX = /(^|_|\b)(total|subtotal|jumlah|qty|quantity|kuantitas|stok|stock|nilai|skor|score|count|poin|points|berat|weight|tinggi|height|luas|area|jarak|distance|populasi|population)($|_|\b)/i;
   var PERCENTAGE_NAME_REGEX = /(^|_|\b)(percent|percentage|persen|persentase|ratio|rasio|rate|tingkat|margin)($|_|\b)/i;
   var DURATION_NAME_REGEX = /(^|_|\b)(duration|durasi|hours|jam|minutes|menit|seconds|detik|playtime|elapsed|latency)($|_|\b)/i;
   function isIntegerIdentifierString(val) {
@@ -34031,7 +34351,7 @@
   function getRoleLabel(role) {
     switch (role) {
       case "IDENTIFIER":
-        return "Identifier / Kunci";
+        return "Kode unik";
       case "NAME_LABEL":
         return "Nama atau Label";
       case "CATEGORY":
@@ -34039,9 +34359,9 @@
       case "DATE_TIME":
         return "Tanggal / Waktu";
       case "NUMERIC_METRIC":
-        return "Metrik Numerik";
+        return "Angka";
       case "CURRENCY":
-        return "Mata Uang / Finansial";
+        return "Nilai uang";
       case "PERCENTAGE":
         return "Persentase / Rasio";
       case "DURATION":
@@ -34103,7 +34423,7 @@
         roleLabel: getRoleLabel("CONSTANT"),
         confidence: "HIGH",
         confidenceLabel: "Tinggi",
-        rationale: `Seluruh ${validCount.toLocaleString("id-ID")} observasi (100% baris) bernilai tunggal identik ("${String(sampleVal ?? "")}").`,
+        rationale: `Seluruh ${validCount.toLocaleString("id-ID")} baris terisi (100% baris) bernilai sama ("${String(sampleVal ?? "")}").`,
         evidence: {
           uniqueCount,
           uniquenessRatio,
@@ -34127,7 +34447,7 @@
         roleLabel: getRoleLabel("BOOLEAN"),
         confidence: "HIGH",
         confidenceLabel: "Tinggi",
-        rationale: `Memiliki tepat 2 nilai biner diskrit (${Array.from(distinctSet).slice(0, 2).join(" / ")}).`,
+        rationale: `Hanya punya dua nilai (${Array.from(distinctSet).slice(0, 2).join(" / ")}).`,
         evidence: {
           uniqueCount,
           uniquenessRatio,
@@ -34149,7 +34469,7 @@
         roleLabel: getRoleLabel("DATE_TIME"),
         confidence: isDateTime ? "HIGH" : "MEDIUM",
         confidenceLabel: isDateTime ? "Tinggi" : "Sedang",
-        rationale: isDateTime ? "Tipe data terinferensi sebagai tanggal atau stempel waktu terformat." : "Nama kolom mengindikasikan informasi waktu atau tanggal observasi.",
+        rationale: isDateTime ? "Isinya berformat tanggal." : "Nama kolom menunjukkan tanggal atau waktu.",
         evidence: {
           uniqueCount,
           uniquenessRatio,
@@ -34165,10 +34485,11 @@
     const isCurrencyName = isNamedHeader && CURRENCY_NAME_REGEX.test(column.name);
     const isDurationName = isNamedHeader && DURATION_NAME_REGEX.test(column.name);
     const isPercentageName = isNamedHeader && PERCENTAGE_NAME_REGEX.test(column.name);
+    const isMeasureName = isNamedHeader && MEASURE_NAME_REGEX.test(column.name);
     const isIntegerIdPattern = validCount >= 5 && integerIdMatchCount / validCount >= 0.98;
     const isNameId = isNamedHeader && ID_NAME_REGEX.test(column.name);
     const isTextIdentifier = column.type === "Text" && (isNameId || uniquenessRatio >= 0.85 && validCount >= 10 || isIntegerIdPattern);
-    const isNumericIdentifier = isNumeric && !isCurrencyName && !isDurationName && !isPercentageName && (isNameId || isIntegerIdPattern);
+    const isNumericIdentifier = isNumeric && !isCurrencyName && !isDurationName && !isPercentageName && (isNameId || isIntegerIdPattern && !isMeasureName);
     if (isNameId || isTextIdentifier || isNumericIdentifier) {
       const isHighConf = isNameId || uniquenessRatio >= 0.95;
       return {
@@ -34179,7 +34500,7 @@
         roleLabel: getRoleLabel("IDENTIFIER"),
         confidence: isHighConf ? "HIGH" : "MEDIUM",
         confidenceLabel: isHighConf ? "Tinggi" : "Sedang",
-        rationale: isNameId ? `Nama kolom dan rasio keunikan (${uniqueCount.toLocaleString("id-ID")} nilai unik) mengindikasikan identifier unik/relasional.` : `Nilai observasi berupa rangkaian angka/kode pengenal terstruktur (${uniqueCount.toLocaleString("id-ID")} nilai unik).`,
+        rationale: isNameId ? `Namanya seperti kode, dengan ${uniqueCount.toLocaleString("id-ID")} nilai berbeda.` : `Isinya berpola kode, dengan ${uniqueCount.toLocaleString("id-ID")} nilai berbeda.`,
         evidence: {
           uniqueCount,
           uniquenessRatio,
@@ -34229,7 +34550,7 @@
         roleLabel: getRoleLabel("CATEGORY"),
         confidence: uniqueCount <= 15 || isNameCat ? "HIGH" : "MEDIUM",
         confidenceLabel: uniqueCount <= 15 || isNameCat ? "Tinggi" : "Sedang",
-        rationale: `Nilai diskrit berulang dengan kardinalitas rendah (${uniqueCount} kategori unik dari ${validCount.toLocaleString("id-ID")} observasi).`,
+        rationale: `Nilainya berulang: hanya ${uniqueCount} nilai berbeda di ${validCount.toLocaleString("id-ID")} baris.`,
         evidence: {
           uniqueCount,
           uniquenessRatio,
@@ -34251,7 +34572,7 @@
         roleLabel: getRoleLabel("NAME_LABEL"),
         confidence: "MEDIUM",
         confidenceLabel: "Sedang",
-        rationale: `Teks diskrit dengan variasi nama atau entitas (${uniqueCount.toLocaleString("id-ID")} nilai unik).`,
+        rationale: `Teks dengan banyak nama berbeda (${uniqueCount.toLocaleString("id-ID")} nilai unik).`,
         evidence: {
           uniqueCount,
           uniquenessRatio,
@@ -34274,7 +34595,7 @@
           roleLabel: getRoleLabel("DURATION"),
           confidence: "HIGH",
           confidenceLabel: "Tinggi",
-          rationale: "Nama kolom mengindikasikan besaran waktu atau durasi terukur.",
+          rationale: "Nama kolom menunjukkan lama waktu.",
           evidence: {
             uniqueCount,
             uniquenessRatio,
@@ -34296,7 +34617,7 @@
           roleLabel: getRoleLabel("CURRENCY"),
           confidence: "HIGH",
           confidenceLabel: "Tinggi",
-          rationale: "Nama kolom mengindikasikan nilai moneter atau finansial.",
+          rationale: "Nama kolom menunjukkan nilai uang.",
           evidence: {
             uniqueCount,
             uniquenessRatio,
@@ -34319,7 +34640,7 @@
           roleLabel: getRoleLabel("PERCENTAGE"),
           confidence: "HIGH",
           confidenceLabel: "Tinggi",
-          rationale: "Nama kolom mengindikasikan nilai rasio atau persentase.",
+          rationale: "Nama kolom menunjukkan persentase atau rasio.",
           evidence: {
             uniqueCount,
             uniquenessRatio,
@@ -34341,7 +34662,7 @@
         roleLabel: getRoleLabel("NUMERIC_METRIC"),
         confidence: "HIGH",
         confidenceLabel: "Tinggi",
-        rationale: "Variabel terukur kontinu bertipe numerik dengan sebaran nilai kuantitatif.",
+        rationale: "Berisi angka yang bisa dihitung dan dibandingkan.",
         evidence: {
           uniqueCount,
           uniquenessRatio,
@@ -34363,7 +34684,7 @@
         roleLabel: getRoleLabel("FREE_TEXT"),
         confidence: "HIGH",
         confidenceLabel: "Tinggi",
-        rationale: `String panjang dengan rata-rata ${Math.round(avgStrLength)} karakter per baris.`,
+        rationale: `Teks panjang, rata-rata ${Math.round(avgStrLength)} karakter per baris.`,
         evidence: {
           uniqueCount,
           uniquenessRatio,
@@ -34384,7 +34705,7 @@
       roleLabel: getRoleLabel("UNKNOWN"),
       confidence: "LOW",
       confidenceLabel: "Rendah",
-      rationale: "Bukti statistik dan pola nilai belum cukup untuk menentukan peran semantik spesifik.",
+      rationale: "Pola isinya belum cukup jelas.",
       evidence: {
         uniqueCount,
         uniquenessRatio,
@@ -34425,12 +34746,12 @@
       );
     }
     if (dateTimeCount >= 1 && numericCount >= 1 && identifierCount === 0 && categoryCount <= 2) {
-      supportingFactors.push("Memuat sumbu waktu/tanggal observasi teratur.");
-      supportingFactors.push(`Memuat ${numericCount} metrik numerik yang berfluktuasi seiring waktu.`);
+      supportingFactors.push("Ada kolom tanggal atau waktu.");
+      supportingFactors.push(`Ada ${numericCount} kolom angka yang berubah seiring waktu.`);
       return {
         family: "TIME_SERIES",
         label: "Data Deret Waktu (Time-Series)",
-        description: "Dataset melacak pergerakan satu atau beberapa metrik kuantitatif sepanjang garis kronologis waktu.",
+        description: "Satu atau beberapa angka yang dicatat dari waktu ke waktu.",
         confidence: hasHeader ? "HIGH" : "MEDIUM",
         confidenceLabel: hasHeader ? "Tinggi" : "Sedang",
         supportingFactors,
@@ -34440,34 +34761,41 @@
     const hasSurveyCol = columnProfiles.some(
       (p) => /(^|_|\b)(survey|survei|question|pertanyaan|q[0-9]|feedback|rating|skor|score|respondent)($|_|\b)/i.test(p.columnName)
     );
-    if (hasSurveyCol || categoryCount >= 3 && categoryCount / columnProfiles.length >= 0.5) {
-      supportingFactors.push("Memuat kolom indikator kuesioner, pertanyaan, atau umpan balik responden.");
-      supportingFactors.push(`Didominasi oleh variabel kategori pilihan ganda (${categoryCount} kolom).`);
+    const hasTxNamedCol = columnProfiles.some(
+      (p) => /(^|_|\b)(order|tx|trx|transaction|transaksi|invoice|payment|pembayaran|sale|penjualan)($|_|\b)/i.test(p.columnName)
+    );
+    const hasStrongTxEvidence = hasTxNamedCol || currencyCount >= 1 && dateTimeCount >= 1;
+    const categoryDominant = categoryCount >= 3 && categoryCount / columnProfiles.length >= 0.5;
+    if (!hasStrongTxEvidence && (hasSurveyCol || categoryDominant)) {
+      if (hasSurveyCol) {
+        supportingFactors.push("Ada kolom pertanyaan, skor, atau umpan balik.");
+      }
+      if (categoryDominant) {
+        supportingFactors.push(`Sebagian besar kolomnya berisi pilihan (${categoryCount} kolom).`);
+      }
       return {
         family: "SURVEY_RESPONSES",
         label: "Data Survei / Respons Kuesioner",
-        description: "Dataset memuat kumpulan jawaban survei responden yang didominasi variabel pilihan ganda dan skala ordinal.",
+        description: "Kumpulan jawaban responden, sebagian besar pilihan ganda atau skala.",
         confidence: hasSurveyCol ? "HIGH" : "MEDIUM",
         confidenceLabel: hasSurveyCol ? "Tinggi" : "Sedang",
         supportingFactors,
         caveats
       };
     }
-    const hasTxCol = columnProfiles.some(
-      (p) => /(^|_|\b)(order|tx|transaction|transaksi|invoice|payment|pembayaran|sale|penjualan)($|_|\b)/i.test(p.columnName)
-    );
+    const hasTxCol = hasTxNamedCol;
     if (hasTxCol || currencyCount >= 1 && dateTimeCount >= 1 || identifierCount >= 1 && dateTimeCount >= 1 && numericCount >= 1 && !columnProfiles.some((p) => /(^|_|\b)(game|play|activity|aktivitas)($|_|\b)/i.test(p.columnName))) {
-      supportingFactors.push("Memuat pencatatan nilai moneter atau kuantitas transaksi.");
+      supportingFactors.push("Ada nilai uang atau jumlah barang.");
       if (dateTimeCount >= 1) {
-        supportingFactors.push("Memuat stempel waktu atau tanggal transaksi.");
+        supportingFactors.push("Ada tanggal transaksi.");
       }
       if (identifierCount >= 1) {
-        supportingFactors.push("Memuat kode identifikasi transaksi atau pelanggan.");
+        supportingFactors.push("Ada kode transaksi atau pelanggan.");
       }
       return {
         family: "TRANSACTION",
         label: "Data Transaksi / Finansial",
-        description: "Dataset berorientasi transaksi bisnis yang mencatat pertukaran nilai, tanggal pesanan, atau mutasi finansial.",
+        description: "Catatan jual beli atau pembayaran, lengkap dengan nilai dan waktunya.",
         confidence: hasHeader ? "HIGH" : "MEDIUM",
         confidenceLabel: hasHeader ? "Tinggi" : "Sedang",
         supportingFactors,
@@ -34480,38 +34808,41 @@
     );
     const isMultiEventPattern = identifierCount >= 1 && categoryCount >= 1 && (numericCount >= 1 || nameLabelCount >= 1) && hasRepeatingActorId && currencyCount === 0;
     if (hasEventKeyword || isMultiEventPattern) {
-      supportingFactors.push("Memuat kolom identifier (ID pengguna/aktor) dengan pola observasi berulang.");
-      supportingFactors.push(`Memuat ${categoryCount} kolom kategori tindakan atau status aktivitas.`);
+      supportingFactors.push("Ada ID pengguna yang muncul berulang kali.");
+      supportingFactors.push(`Ada ${categoryCount} kolom kategori tindakan atau status.`);
       if (nameLabelCount >= 1) {
-        supportingFactors.push("Memuat nama entitas atau item yang menjadi objek interaksi.");
+        supportingFactors.push("Ada nama barang atau layanan yang dipakai.");
       }
       if (numericCount >= 1) {
-        supportingFactors.push("Memuat metrik kuantitatif terkait besaran aktivitas.");
+        supportingFactors.push("Ada angka yang mengukur besarnya aktivitas.");
       }
       return {
         family: "EVENT_LOG",
         label: "Log Aktivitas / Event Log",
-        description: "Dataset mencatat urutan riwayat interaksi atau event yang dilakukan oleh entitas pengguna terhadap item/layanan tertentu.",
+        description: "Riwayat tindakan pengguna terhadap suatu barang atau layanan.",
         confidence: hasHeader ? "HIGH" : "MEDIUM",
         confidenceLabel: hasHeader ? "Tinggi" : "Sedang",
         supportingFactors,
         caveats
       };
     }
+    const hasPersonCol = columnProfiles.some(
+      (p) => /(^|_|\b)(age|umur|usia|sex|gender|jenis[_ ]kelamin|passenger(_?id)?|penumpang|patient|pasien|student|siswa|mahasiswa|karyawan|employee)($|_|\b)/i.test(p.columnName)
+    );
     const hasProductCol = /(product|produk|catalog|katalog|sku|inventaris|inventory|stok|stock)/i.test(dataset.name) || columnProfiles.some(
       (p) => /(^|_|\b)(product|produk|catalog|katalog|sku|inventaris|inventory|stok|stock)($|_|\b)/i.test(p.columnName)
     );
-    if (hasProductCol || nameLabelCount >= 1 && categoryCount >= 1 && (currencyCount >= 1 || numericCount >= 1) && !hasRepeatingActorId && !columnProfiles.some(
+    if (hasProductCol || nameLabelCount >= 1 && categoryCount >= 1 && (currencyCount >= 1 || numericCount >= 1) && !hasRepeatingActorId && !hasPersonCol && !columnProfiles.some(
       (p) => /(user|cust|pelanggan|member|action|behavior|play|order|tx|transaction|transaksi)/i.test(p.columnName)
     )) {
-      supportingFactors.push("Memuat nama barang/item deskriptif.");
-      supportingFactors.push("Memuat pengelompokan kategori produk dan metrik numerik.");
+      supportingFactors.push("Ada nama barang atau layanan.");
+      supportingFactors.push("Ada kategori beserta harga atau ukurannya.");
       return {
         family: "PRODUCT_CATALOG",
         label: "Katalog Produk / Inventaris",
-        description: "Dataset memuat daftar katalog barang, layanan, atau inventaris yang terbagi dalam kategori dan spesifikasi terukur.",
-        confidence: hasHeader ? "HIGH" : "MEDIUM",
-        confidenceLabel: hasHeader ? "Tinggi" : "Sedang",
+        description: "Daftar barang atau layanan beserta kategori dan ukurannya.",
+        confidence: hasHeader && hasProductCol ? "HIGH" : "MEDIUM",
+        confidenceLabel: hasHeader && hasProductCol ? "Tinggi" : "Sedang",
         supportingFactors,
         caveats
       };
@@ -34520,25 +34851,25 @@
     const hasCustomerCol = columnProfiles.some(
       (p) => /(^|_|\b)(user|cust|customer|pelanggan|member|anggota|profil|karyawan|employee|person|email|phone)($|_|\b)/i.test(p.columnName)
     );
-    if (highUniqueId && hasHeader && (hasCustomerCol || nameLabelCount >= 1 && categoryCount >= 1) && rowCount <= highUniqueId.evidence.uniqueCount * 1.5 && !hasRepeatingActorId && !columnProfiles.some((p) => /(action|behavior|play|aktivitas|tindakan)/i.test(p.columnName))) {
-      supportingFactors.push(`Kolom "${highUniqueId.columnName}" memiliki tingkat keunikan tinggi per baris.`);
-      supportingFactors.push("Struktur baris merepresentasikan data profil satu entitas per record.");
+    if (highUniqueId && hasHeader && (hasCustomerCol || hasPersonCol || nameLabelCount >= 1 && categoryCount >= 1) && rowCount <= highUniqueId.evidence.uniqueCount * 1.5 && !hasRepeatingActorId && !columnProfiles.some((p) => /(action|behavior|play|aktivitas|tindakan)/i.test(p.columnName))) {
+      supportingFactors.push(`Kolom "${highUniqueId.columnName}" hampir selalu berbeda di setiap baris.`);
+      supportingFactors.push(hasPersonCol ? "Ada data diri, seperti usia atau jenis kelamin." : "Setiap baris menggambarkan satu orang atau satu entitas.");
       return {
         family: "CUSTOMER_RECORDS",
-        label: "Data Profil Pelanggan / Entitas",
-        description: "Dataset memuat daftar direktori entitas unik (seperti pengguna, anggota, atau pelanggan) beserta atribut individunya.",
+        label: "Data Profil Orang / Pelanggan",
+        description: "Daftar orang atau pelanggan beserta datanya masing-masing.",
         confidence: hasHeader ? "HIGH" : "MEDIUM",
         confidenceLabel: hasHeader ? "Tinggi" : "Sedang",
         supportingFactors,
         caveats
       };
     }
-    supportingFactors.push(`Memuat ${numericCount} variabel numerik dan ${categoryCount + nameLabelCount} variabel teks/kategori.`);
-    supportingFactors.push("Distribusi kolom tidak menunjukkan tanda khas spesifik log event atau transaksi tunggal.");
+    supportingFactors.push(`Ada ${numericCount} kolom angka dan ${categoryCount + nameLabelCount} kolom teks atau kategori.`);
+    supportingFactors.push("Tidak ada ciri khas transaksi, katalog, atau riwayat aktivitas.");
     return {
       family: "GENERAL_TABULAR",
       label: "Dataset Tabular Umum",
-      description: "Dataset tabel relasional standar yang memuat kombinasi atribut numerik dan kategorikal terstruktur.",
+      description: "Tabel dengan campuran kolom angka dan kategori.",
       confidence: "MEDIUM",
       confidenceLabel: "Sedang",
       supportingFactors,
@@ -34555,8 +34886,8 @@
         id: `finding-constant-${c.columnId}`,
         category: "VARIATION",
         severity: "WARNING",
-        title: `Kolom Tanpa Variasi: ${c.columnName}`,
-        description: `Kolom "${c.columnName}" bernilai identik ("${String(valSample ?? "")}") pada 100% dari ${rowCount.toLocaleString("id-ID")} baris observasi. Kolom ini tidak memiliki variansi diskriminatif.`,
+        title: `${c.columnName} isinya sama semua`,
+        description: `Kolom "${c.columnName}" selalu bernilai "${String(valSample ?? "")}" di seluruh ${rowCount.toLocaleString("id-ID")} baris, jadi tidak membantu membedakan data.`,
         targetColumns: [c.columnName],
         numericalEvidence: {
           metricName: "Kardinalitas Unik",
@@ -34572,13 +34903,13 @@
         id: `finding-missing-${c.columnId}`,
         category: "QUALITY",
         severity: pct >= 50 ? "CRITICAL" : "WARNING",
-        title: `Tingkat Nilai Kosong Tinggi: ${c.columnName}`,
-        description: `Kolom "${c.columnName}" memiliki ${pct.toFixed(1)}% nilai kosong (${c.evidence.nullCount.toLocaleString("id-ID")} dari ${rowCount.toLocaleString("id-ID")} baris). Pertimbangkan imputasi atau drop baris sebelum analisis mendalam.`,
+        title: `${c.columnName} banyak yang kosong`,
+        description: `Kolom "${c.columnName}" memiliki ${formatPercent(pct)} nilai kosong (${c.evidence.nullCount.toLocaleString("id-ID")} dari ${rowCount.toLocaleString("id-ID")} baris). Isi nilainya atau hapus barisnya sebelum menarik kesimpulan.`,
         targetColumns: [c.columnName],
         numericalEvidence: {
           metricName: "Persentase Missing",
           value: pct,
-          formattedValue: `${pct.toFixed(1)}% (${c.evidence.nullCount.toLocaleString("id-ID")} baris kosong)`
+          formattedValue: `${formatPercent(pct)} (${c.evidence.nullCount.toLocaleString("id-ID")} baris kosong)`
         }
       });
     }
@@ -34610,13 +34941,13 @@
           id: `finding-imbalance-${c.columnId}`,
           category: "DISTRIBUTION",
           severity: "INFO",
-          title: `Distribusi Kategori Sangat Timpang: ${c.columnName}`,
-          description: `Kategori "${topVal}" mendominasi ${(topRatio * 100).toFixed(1)}% dari seluruh observasi valid (${topCount.toLocaleString("id-ID")} dari ${validN.toLocaleString("id-ID")} baris).`,
+          title: `${c.columnName} didominasi satu nilai`,
+          description: `"${topVal}" muncul di ${formatPercent(topRatio * 100)} baris yang terisi (${topCount.toLocaleString("id-ID")} dari ${validN.toLocaleString("id-ID")} baris).`,
           targetColumns: [c.columnName],
           numericalEvidence: {
             metricName: "Dominasi Kategori Teratas",
             value: topRatio * 100,
-            formattedValue: `"${topVal}" mencakup ${(topRatio * 100).toFixed(1)}%`
+            formattedValue: `"${topVal}" mencakup ${formatPercent(topRatio * 100)}`
           }
         });
       }
@@ -34628,8 +34959,8 @@
         id: `finding-identifier-${idCol.columnId}`,
         category: "STRUCTURE",
         severity: "INFO",
-        title: `Kolom Kunci / Identifier: ${idCol.columnName}`,
-        description: `Kolom "${idCol.columnName}" memuat ${idCol.evidence.uniqueCount.toLocaleString("id-ID")} kode pengenal unik yang dapat digunakan untuk pelacakan entitas atau pengelompokan grup.`,
+        title: `${idCol.columnName} adalah kode pengenal`,
+        description: `Kolom "${idCol.columnName}" memuat ${idCol.evidence.uniqueCount.toLocaleString("id-ID")} kode berbeda. Pakai untuk melacak atau mengelompokkan baris, bukan untuk dihitung rata-ratanya.`,
         targetColumns: [idCol.columnName],
         numericalEvidence: {
           metricName: "Kardinalitas ID",
@@ -34643,7 +34974,8 @@
   function generateAnalysisRecommendations(dataset, columnProfiles) {
     const recommendations = [];
     const categoryCols = columnProfiles.filter((p) => p.role === "CATEGORY");
-    const numericCols = columnProfiles.filter((p) => p.role === "NUMERIC_METRIC" || p.role === "CURRENCY" || p.role === "DURATION" || p.role === "PERCENTAGE");
+    const metricRank = (p) => p.role !== "CURRENCY" ? 2 : /total|revenue|pendapatan|omzet|omset|penjualan|sales/i.test(p.columnName) ? 0 : 1;
+    const numericCols = columnProfiles.filter((p) => p.role === "NUMERIC_METRIC" || p.role === "CURRENCY" || p.role === "DURATION" || p.role === "PERCENTAGE").sort((a, b) => metricRank(a) - metricRank(b));
     const dateTimeCols = columnProfiles.filter((p) => p.role === "DATE_TIME");
     const highMissingCols = columnProfiles.filter((p) => p.evidence.nullRatio > 0.1);
     const constantCols = columnProfiles.filter((p) => p.role === "CONSTANT");
@@ -34653,9 +34985,9 @@
       recommendations.push({
         id: "rec-bar-agg",
         type: "CHART",
-        title: `Bandingkan ${num.columnName} Berdasarkan ${cat.columnName}`,
-        questionAnswered: `Bagaimana total atau rata-rata nilai "${num.columnName}" tersebar di antara kelompok "${cat.columnName}"?`,
-        rationale: `Kombinasi kategori diskrit "${cat.columnName}" dan variabel terukur "${num.columnName}" sangat cocok dibandingkan dengan Bar Chart agregasi MEAN atau SUM.`,
+        title: `Bandingkan ${num.columnName} per ${cat.columnName}`,
+        questionAnswered: `${cat.columnName} mana yang rata-rata ${num.columnName}-nya paling tinggi?`,
+        rationale: `Grafik batang cocok untuk membandingkan satu angka antar kelompok.`,
         targetColumns: [cat.columnName, num.columnName],
         targetRoute: "/visualisasi",
         chartType: "BAR",
@@ -34671,9 +35003,9 @@
       recommendations.push({
         id: "rec-bar-count",
         type: "CHART",
-        title: `Distribusi Frekuensi Kategori ${cat.columnName}`,
-        questionAnswered: `Kategori apa yang paling banyak dan paling sedikit muncul dalam kolom "${cat.columnName}"?`,
-        rationale: `Bar Chart frekuensi menampilkan kardinalitas dan ranking proporsi setiap grup secara visual.`,
+        title: `Hitung baris per ${cat.columnName}`,
+        questionAnswered: `${cat.columnName} mana yang paling sering dan paling jarang muncul?`,
+        rationale: `Grafik batang menampilkan peringkat setiap kelompok.`,
         targetColumns: [cat.columnName],
         targetRoute: "/visualisasi",
         chartType: "BAR",
@@ -34689,9 +35021,9 @@
       recommendations.push({
         id: "rec-histogram",
         type: "CHART",
-        title: `Analisis Sebaran Distribusi ${num.columnName}`,
-        questionAnswered: `Apakah sebaran nilai "${num.columnName}" simetris (normal), menjulur (skewed), atau terdapat konsentrasi pada rentang tertentu?`,
-        rationale: `Histogram 10-20 bins membantu mengidentifikasi modus data, nilai ekstrim, dan dispersi observasi numerik.`,
+        title: `Lihat sebaran ${num.columnName}`,
+        questionAnswered: `Di rentang berapa ${num.columnName} paling sering muncul, dan adakah nilai yang jauh dari biasanya?`,
+        rationale: `Histogram memperlihatkan nilai yang umum dan yang menyimpang.`,
         targetColumns: [num.columnName],
         targetRoute: "/visualisasi",
         chartType: "HISTOGRAM",
@@ -34708,9 +35040,9 @@
       recommendations.push({
         id: "rec-scatter",
         type: "CHART",
-        title: `Eksplorasi Korelasi: ${num1.columnName} vs ${num2.columnName}`,
-        questionAnswered: `Apakah terdapat pola hubungan linier, pengelompokan klaster, atau korelasi antara "${num1.columnName}" dan "${num2.columnName}"?`,
-        rationale: `Diagram pencar (Scatter Plot) menempatkan dua variabel numerik berdampingan untuk mendeteksi kecenderungan kovarians.`,
+        title: `Hubungan ${num1.columnName} dan ${num2.columnName}`,
+        questionAnswered: `Apakah ${num2.columnName} ikut naik saat ${num1.columnName} naik?`,
+        rationale: `Grafik sebar menempatkan dua angka berdampingan sehingga polanya terlihat.`,
         targetColumns: [num1.columnName, num2.columnName],
         targetRoute: "/visualisasi",
         chartType: "SCATTER",
@@ -34727,9 +35059,9 @@
       recommendations.push({
         id: "rec-line-time",
         type: "CHART",
-        title: `Tren Temporal ${num.columnName} Sepanjang Waktu`,
-        questionAnswered: `Bagaimana dinamika fluktuasi nilai "${num.columnName}" seiring berjalannya waktu?`,
-        rationale: `Line Chart menghubungkan titik observasi kronologis untuk mengungkap siklus musiman atau tren jangka panjang.`,
+        title: `Tren ${num.columnName} dari waktu ke waktu`,
+        questionAnswered: `Kapan ${num.columnName} naik dan kapan turun?`,
+        rationale: `Grafik garis memperlihatkan pola musiman dan arah jangka panjang.`,
         targetColumns: [dt.columnName, num.columnName],
         targetRoute: "/visualisasi",
         chartType: "LINE",
@@ -34744,9 +35076,9 @@
       recommendations.push({
         id: "rec-stats-summary",
         type: "ANALYSIS",
-        title: "Pemeriksaan Statistik Deskriptif Terpadu",
-        questionAnswered: "Berapa nilai pusat (Mean, Median), penyebaran (Std Dev, IQR), dan persentil kuartil untuk seluruh metrik numerik?",
-        rationale: "Modul Analisis menghitung 13 metrik numerik dengan koreksi Bessel dan kuartil Type-7 secara deterministik.",
+        title: "Baca statistik setiap kolom angka",
+        questionAnswered: "Berapa rata-rata, median, dan rentang wajar setiap kolom angka?",
+        rationale: "Halaman Analisis menghitung 13 ukuran untuk setiap kolom angka.",
         targetColumns: numericCols.map((c) => c.columnName).slice(0, 4),
         targetRoute: "/analisis"
       });
@@ -34756,9 +35088,9 @@
       recommendations.push({
         id: "rec-cleaning-action",
         type: "CLEANING",
-        title: "Optimalisasi Dataset di Studio Pembersihan",
-        questionAnswered: "Bagaimana cara menangani nilai kosong atau menghapus kolom tanpa variasi agar dataset siap diproses?",
-        rationale: "Studio Pembersihan menyediakan operasi non-destruktif untuk imputasi missing values, drop duplicates, atau drop column konstan.",
+        title: "Rapikan kolom yang bermasalah",
+        questionAnswered: `Isi atau hapus nilai kosong dan kolom yang isinya sama semua: ${affected.join(", ")}.`,
+        rationale: "Setiap langkah pembersihan bisa dibatalkan.",
         targetColumns: affected,
         targetRoute: "/pembersihan"
       });

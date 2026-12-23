@@ -18,6 +18,7 @@ import {
 import { isNativeMissing } from './data-quality';
 import { parseNumericValue } from './descriptive-stats';
 import { findColumn, getCellValue } from './recipe-engine';
+import { TimeBucket, bucketStart, createDateParser, formatBucket, nextBucket, pickBucket } from './date-utils';
 
 /**
  * Menghasilkan data untuk Bar Chart.
@@ -288,6 +289,83 @@ export function generateHistogramData(
 }
 
 /**
+ * Mengelompokkan nilai Y per periode kalender lalu mengurutkannya menurut waktu.
+ * Periode tanpa baris tetap muncul: 0 untuk SUM/COUNT, celah untuk MEAN.
+ */
+function aggregateByPeriod(
+  data: readonly Record<string, unknown>[],
+  xCol: ColumnSchema,
+  yCol: ColumnSchema,
+  requested: 'auto' | TimeBucket,
+  aggregation: 'SUM' | 'MEAN' | 'COUNT'
+): LineChartResult {
+  const parse = createDateParser(data.map((row) => getCellValue(row, xCol)));
+  const pairs: { time: number; y: number }[] = [];
+  let missingCount = 0;
+  let min = Infinity;
+  let max = -Infinity;
+
+  for (const row of data) {
+    const time = parse(getCellValue(row, xCol));
+    const rawY = getCellValue(row, yCol);
+    const y = isNativeMissing(rawY) ? null : parseNumericValue(rawY);
+    if (time === null || y === null) {
+      missingCount++;
+      continue;
+    }
+    pairs.push({ time, y });
+    if (time < min) min = time;
+    if (time > max) max = time;
+  }
+
+  const base = {
+    type: 'LINE' as const,
+    yColumn: yCol.name,
+    xColumn: xCol.name,
+    totalPoints: data.length,
+    isSampled: false,
+    validCount: pairs.length,
+    missingCount,
+    aggregation,
+  };
+  if (pairs.length === 0) return { ...base, data: [], displayedPoints: 0 };
+
+  const autoBucket = pickBucket(min, max);
+  // A tiny bucket over a long span would create thousands of points; fall back to a readable one.
+  const bucket =
+    requested === 'auto' || (max - min) / (requested === 'day' ? 86400000 : 7 * 86400000) > 2000 ? autoBucket : requested;
+
+  const groups = new Map<number, { sum: number; n: number }>();
+  for (const { time, y } of pairs) {
+    const key = bucketStart(time, bucket);
+    const g = groups.get(key);
+    if (g) {
+      g.sum += y;
+      g.n++;
+    } else {
+      groups.set(key, { sum: y, n: 1 });
+    }
+  }
+
+  const points: LineChartPoint[] = [];
+  const last = bucketStart(max, bucket);
+  for (let start = bucketStart(min, bucket); start <= last; start = nextBucket(start, bucket)) {
+    const g = groups.get(start);
+    let y: number | null;
+    if (aggregation === 'COUNT') y = g?.n ?? 0;
+    else if (aggregation === 'SUM') y = g?.sum ?? 0;
+    else y = g ? g.sum / g.n : null;
+    points.push({
+      index: points.length + 1,
+      x: formatBucket(start, bucket),
+      y: y === null ? null : Number(y.toFixed(4)),
+    });
+  }
+
+  return { ...base, data: points, displayedPoints: points.length, timeBucket: bucket };
+}
+
+/**
  * Menghasilkan data untuk Line Chart.
  * Mempertahankan urutan observasi asli dataset.
  * Menangani missing values secara eksplisit (sebagai null) tanpa menghubungkan titik secara keliru.
@@ -310,6 +388,10 @@ export function generateLineChartData(
   let xCol: ColumnSchema | undefined;
   if (config.xColumn) {
     xCol = findColumn(columns, config.xColumn);
+  }
+
+  if (xCol && config.timeBucket) {
+    return aggregateByPeriod(data, xCol, yCol, config.timeBucket, config.aggregation ?? 'MEAN');
   }
 
   const totalPoints = data.length;

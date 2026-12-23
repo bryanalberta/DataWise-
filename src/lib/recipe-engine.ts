@@ -1,6 +1,7 @@
 import { ColumnSchema, RecipeStep, RecipePreviewResult } from '../types';
 import { isNativeMissing, createRowKey } from './data-quality';
 import { calculatePercentileType7, parseNumericValue } from './descriptive-stats';
+import { formatNumber } from './format';
 
 /**
  * Menghasilkan ID unik untuk setiap langkah recipe pembersihan.
@@ -179,16 +180,16 @@ export function previewRecipeStep(
 
       const isAllCols = !step.targetColumns || step.targetColumns.length === 0 || step.targetColumns.length === columns.length;
       const targetDesc = isAllCols
-        ? 'seluruh kolom'
-        : `kolom terpilih (${targetColumns.map(c => c.name).join(', ')})`;
+        ? 'kolom mana pun'
+        : `kolom ${targetColumns.map(c => c.name).join(', ')}`;
 
       return {
         canApply: true,
         impactedRows: droppedCount,
         impactedCells: 0,
         summaryMessage: droppedCount > 0
-          ? `Akan menghapus ${droppedCount} baris yang memiliki nilai kosong pada ${targetDesc}. Sisa baris: ${totalRows - droppedCount}.`
-          : `Tidak ada baris dengan nilai kosong pada ${targetDesc}. Tidak ada baris yang akan dihapus.`,
+          ? `${formatNumber(droppedCount, 0)} baris dengan sel kosong di ${targetDesc} akan dihapus. Tersisa ${formatNumber(totalRows - droppedCount, 0)} baris.`
+          : `Tidak ada baris dengan sel kosong di ${targetDesc}.`,
       };
     }
 
@@ -220,7 +221,7 @@ export function previewRecipeStep(
           canApply: true,
           impactedRows: 0,
           impactedCells: 0,
-          summaryMessage: `Kolom '${col.name}' tidak memiliki nilai kosong (0 missing). Tidak ada sel yang perlu diimputasi.`,
+          summaryMessage: `Kolom '${col.name}' tidak memiliki nilai kosong. Tidak ada yang perlu diisi.`,
         };
       }
 
@@ -271,7 +272,7 @@ export function previewRecipeStep(
           impactedRows: 0,
           impactedCells: missingCount,
           replacementValue: meanVal,
-          summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan Mean: ${meanVal.toFixed(4)}.`,
+          summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan rata-rata: ${formatNumber(meanVal, 4)}.`,
         };
       }
 
@@ -319,7 +320,7 @@ export function previewRecipeStep(
           impactedRows: 0,
           impactedCells: missingCount,
           replacementValue: medianVal,
-          summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan Median: ${medianVal.toFixed(4)}.`,
+          summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan median: ${formatNumber(medianVal, 4)}.`,
         };
       }
 
@@ -337,7 +338,7 @@ export function previewRecipeStep(
               canApply: false,
               impactedRows: 0,
               impactedCells: missingCount,
-              summaryMessage: `Seluruh observasi pada kolom '${col.name}' bernilai unik (${nums.length} nilai unik). Tidak ada modus untuk imputasi.`,
+              summaryMessage: `Seluruh observasi pada kolom '${col.name}' bernilai unik (${nums.length} nilai unik). Tidak ada modus yang bisa dipakai.`,
               error: `Tidak ada modus.`
             };
           }
@@ -352,7 +353,7 @@ export function previewRecipeStep(
             impactedRows: 0,
             impactedCells: missingCount,
             replacementValue: modeResult.selectedMode,
-            summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan Modus: ${modeResult.selectedMode}${tieMsg}.`,
+            summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan modus: ${typeof modeResult.selectedMode === 'number' ? formatNumber(modeResult.selectedMode, 4) : modeResult.selectedMode}${tieMsg}.`,
           };
         } else {
           // Categorical / string / date / boolean
@@ -363,7 +364,7 @@ export function previewRecipeStep(
               canApply: false,
               impactedRows: 0,
               impactedCells: missingCount,
-              summaryMessage: `Seluruh observasi pada kolom '${col.name}' bernilai unik (${strVals.length} nilai unik). Tidak ada modus untuk imputasi.`,
+              summaryMessage: `Seluruh observasi pada kolom '${col.name}' bernilai unik (${strVals.length} nilai unik). Tidak ada modus yang bisa dipakai.`,
               error: `Tidak ada modus.`
             };
           }
@@ -378,7 +379,7 @@ export function previewRecipeStep(
             impactedRows: 0,
             impactedCells: missingCount,
             replacementValue: modeResult.selectedMode,
-            summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan Modus: "${modeResult.selectedMode}"${tieMsg}.`,
+            summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan modus: "${modeResult.selectedMode}"${tieMsg}.`,
           };
         }
       }
@@ -412,7 +413,7 @@ export function previewRecipeStep(
             impactedRows: 0,
             impactedCells: missingCount,
             replacementValue: num,
-            summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan nilai tetap: ${num}.`,
+            summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan ${formatNumber(num, 4)}.`,
           };
         }
 
@@ -433,7 +434,7 @@ export function previewRecipeStep(
             impactedRows: 0,
             impactedCells: missingCount,
             replacementValue: bVal,
-            summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan nilai tetap boolean: ${bVal}.`,
+            summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan nilai tetap boolean: ${bVal}.`,
           };
         }
 
@@ -443,7 +444,7 @@ export function previewRecipeStep(
           impactedRows: 0,
           impactedCells: missingCount,
           replacementValue: strVal,
-          summaryMessage: `${missingCount} sel kosong pada kolom '${col.name}' akan diisi dengan nilai tetap: "${strVal}".`,
+          summaryMessage: `${formatNumber(missingCount, 0)} sel kosong pada kolom '${col.name}' akan diisi dengan nilai tetap: "${strVal}".`,
         };
       }
 
@@ -451,7 +452,7 @@ export function previewRecipeStep(
         canApply: false,
         impactedRows: 0,
         impactedCells: 0,
-        summaryMessage: `Metode imputasi '${step.method}' tidak dikenali.`,
+        summaryMessage: `Cara pengisian '${step.method}' tidak dikenali.`,
         error: `Metode tidak valid.`
       };
     }
@@ -482,8 +483,8 @@ export function previewRecipeStep(
         impactedRows: duplicateCount,
         impactedCells: 0,
         summaryMessage: duplicateCount > 0
-          ? `Akan menghapus ${duplicateCount} baris duplikat persis (kemunculan pertama dipertahankan). Sisa baris: ${totalRows - duplicateCount}.`
-          : `Tidak ditemukan baris duplikat persis. Dataset sudah 100% unik.`,
+          ? `${formatNumber(duplicateCount, 0)} baris kembar akan dihapus, kemunculan pertamanya tetap ada. Tersisa ${formatNumber(totalRows - duplicateCount, 0)} baris.`
+          : `Tidak ada baris yang kembar persis.`,
       };
     }
 
@@ -515,8 +516,8 @@ export function previewRecipeStep(
         impactedRows: 0,
         impactedCells: dirtyCellCount,
         summaryMessage: dirtyCellCount > 0
-          ? `Akan menghapus spasi awal/akhir pada ${dirtyCellCount} sel teks.`
-          : `Tidak ada sel teks dengan spasi berlebih pada awal atau akhir.`,
+          ? `Spasi di awal atau akhir ${formatNumber(dirtyCellCount, 0)} sel teks akan dihapus.`
+          : `Tidak ada sel teks dengan spasi di awal atau akhir.`,
       };
     }
 
