@@ -114,7 +114,7 @@ DataWise organizes data workflows into eight dedicated workspaces:
 | **State Management** | [Zustand](https://github.com/pmndrs/zustand) | `5.0.15` | Lightweight client-side reactive store and cache isolation |
 | **Background Processing** | [Web Worker API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API) | Native | Non-blocking background worker (`WorkerGlobalScope`) |
 | **Worker Bundler** | [esbuild](https://esbuild.github.io/) | Native CLI | Bundling worker source to self-contained IIFE script |
-| **CSV Parsing** | [PapaParse](https://www.papaparse.com/) | `5.7.0` | High-speed client-side CSV parsing |
+| **CSV Parsing** | [PapaParse](https://www.papaparse.com/) | `5.7.2` | High-speed client-side CSV parsing |
 | **Excel Processing** | [SheetJS (xlsx)](https://sheetjs.com/) | `0.18.5` | In-memory spreadsheet workbook reading and writing |
 | **Data Visualization** | [Recharts](https://recharts.org/) | `3.10.1` | React 19 compatible responsive SVG chart components |
 | **Icons** | [Lucide React](https://lucide.dev/) | `1.55.0` | Clean, accessible SVG iconography |
