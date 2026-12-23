@@ -6,6 +6,23 @@ import { ColumnSchema } from '../types';
 const ID_KEYWORDS = ['id', 'code', 'zip', 'postal', 'nik', 'phone', 'telepon', 'nomor'];
 
 /**
+ * Pola angka yang dikenali. Dipakai bersama oleh inferensi tipe dan ekspor XLSX.
+ * Internasional: 1234.56 atau 1,234.56. Regional: 1234,56 atau 1.234,56.
+ */
+const NUM_INTL_REGEX = /^-?\d{1,3}(,\d{3})*(\.\d+)?$/;
+const NUM_INTL_PLAIN_REGEX = /^-?\d+(\.\d+)?$/;
+const NUM_REG_REGEX = /^-?\d{1,3}(\.\d{3})*(,\d+)?$/;
+const NUM_REG_PLAIN_REGEX = /^-?\d+(,\d+)?$/;
+
+export function isInternationalNumber(s: string): boolean {
+  return NUM_INTL_REGEX.test(s) || NUM_INTL_PLAIN_REGEX.test(s);
+}
+
+export function isRegionalNumber(s: string): boolean {
+  return NUM_REG_REGEX.test(s) || NUM_REG_PLAIN_REGEX.test(s);
+}
+
+/**
  * Memeriksa apakah nama kolom mengindikasikan kolom tersebut adalah identifier.
  */
 export function isIdentifierColumn(columnName: string): boolean {
@@ -168,23 +185,14 @@ export function inferColumnTypes(
     // 4. Cek Numeric (Priority 3)
     let numMatches = 0;
     let hasDecimalComma = false;
-    
-    // Pola angka internasional biasa (titik desimal) atau ribuan dengan koma
-    // Cukup longgar: opsional tanda minus, digit, titik, koma
-    const numIntlRegex = /^-?\d{1,3}(,\d{3})*(\.\d+)?$/;
-    const numIntlPlainRegex = /^-?\d+(\.\d+)?$/;
-    
-    // Pola desimal regional: 1.234,56 atau 1234,56
-    const numRegRegex = /^-?\d{1,3}(\.\d{3})*(,\d+)?$/;
-    const numRegPlainRegex = /^-?\d+(,\d+)?$/;
 
     for (const s of samples) {
       // Cek pure number
       if (!isNaN(Number(s)) && s.trim() !== '') {
         numMatches++;
-      } else if (numIntlRegex.test(s) || numIntlPlainRegex.test(s)) {
+      } else if (isInternationalNumber(s)) {
         numMatches++;
-      } else if (numRegRegex.test(s) || (numRegPlainRegex.test(s) && s.includes(','))) {
+      } else if (isRegionalNumber(s)) {
         numMatches++;
         hasDecimalComma = true;
       }

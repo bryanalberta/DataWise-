@@ -33999,6 +33999,16 @@
 
   // src/lib/type-inference.ts
   var ID_KEYWORDS = ["id", "code", "zip", "postal", "nik", "phone", "telepon", "nomor"];
+  var NUM_INTL_REGEX = /^-?\d{1,3}(,\d{3})*(\.\d+)?$/;
+  var NUM_INTL_PLAIN_REGEX = /^-?\d+(\.\d+)?$/;
+  var NUM_REG_REGEX = /^-?\d{1,3}(\.\d{3})*(,\d+)?$/;
+  var NUM_REG_PLAIN_REGEX = /^-?\d+(,\d+)?$/;
+  function isInternationalNumber(s) {
+    return NUM_INTL_REGEX.test(s) || NUM_INTL_PLAIN_REGEX.test(s);
+  }
+  function isRegionalNumber(s) {
+    return NUM_REG_REGEX.test(s) || NUM_REG_PLAIN_REGEX.test(s);
+  }
   function isIdentifierColumn(columnName) {
     const lower = columnName.toLowerCase();
     const keywordMatch = ID_KEYWORDS.some((kw) => {
@@ -34119,16 +34129,12 @@
       }
       let numMatches = 0;
       let hasDecimalComma = false;
-      const numIntlRegex = /^-?\d{1,3}(,\d{3})*(\.\d+)?$/;
-      const numIntlPlainRegex = /^-?\d+(\.\d+)?$/;
-      const numRegRegex = /^-?\d{1,3}(\.\d{3})*(,\d+)?$/;
-      const numRegPlainRegex = /^-?\d+(,\d+)?$/;
       for (const s of samples) {
         if (!isNaN(Number(s)) && s.trim() !== "") {
           numMatches++;
-        } else if (numIntlRegex.test(s) || numIntlPlainRegex.test(s)) {
+        } else if (isInternationalNumber(s)) {
           numMatches++;
-        } else if (numRegRegex.test(s) || numRegPlainRegex.test(s) && s.includes(",")) {
+        } else if (isRegionalNumber(s)) {
           numMatches++;
           hasDecimalComma = true;
         }
@@ -36143,6 +36149,45 @@
     const truncated = sanitized.slice(0, 31);
     return truncated.length > 0 ? truncated : fallback;
   }
+  var EXCEL_MAX_DIGITS = 15;
+  var SCIENTIFIC_REGEX = /^-?\d(\.\d+)?e[+-]\d+$/i;
+  function significantDigits(s) {
+    return s.replace(/e.*$/i, "").replace(/[-.]/g, "").replace(/^0+|0+$/g, "");
+  }
+  function toLosslessNumber(s) {
+    if (/^-?0\d/.test(s)) return null;
+    const num = Number(s);
+    if (!Number.isFinite(num)) return null;
+    const isInteger = /^-?\d+$/.test(s);
+    if (isInteger && s.replace("-", "").length > EXCEL_MAX_DIGITS) return null;
+    return significantDigits(s) === significantDigits(num.toExponential()) ? num : null;
+  }
+  function readNumber(raw) {
+    const s = raw.trim();
+    return {
+      intl: isInternationalNumber(s) || SCIENTIFIC_REGEX.test(s) ? toLosslessNumber(s.replace(/,/g, "")) : null,
+      regional: isRegionalNumber(s) ? toLosslessNumber(s.replace(/\./g, "").replace(",", ".")) : null
+    };
+  }
+  function createNumberConverter(data, column) {
+    let hasIntl = false;
+    let hasRegional = column.profile?.regionalFormat === "Decimal Comma";
+    for (const row of data) {
+      const val2 = row[column.name];
+      if (typeof val2 !== "string") continue;
+      const { intl, regional } = readNumber(val2);
+      if (intl !== null && regional === null) hasIntl = true;
+      if (regional !== null && intl === null) hasRegional = true;
+      if (hasIntl && hasRegional) break;
+    }
+    return (raw) => {
+      const { intl, regional } = readNumber(raw);
+      if (intl === null || regional === null) return intl ?? regional;
+      if (intl === regional) return intl;
+      if (hasIntl === hasRegional) return null;
+      return hasIntl ? intl : regional;
+    };
+  }
   function serializeToXlsx(data, columns, options = {}) {
     const sheetName = sanitizeSheetName(options.sheetName || "Data Aktif");
     const colDefs = columns.map((col) => {
@@ -36151,6 +36196,9 @@
       }
       return { key: col.name, name: col.name };
     });
+    const converters = columns.map(
+      (col) => typeof col !== "string" && col.type === "Numeric" ? createNumberConverter(data, col) : null
+    );
     const ws = {};
     const totalCols = colDefs.length;
     for (let c = 0; c < totalCols; c++) {
@@ -36175,7 +36223,9 @@
         } else if (val2 instanceof Date) {
           ws[cellAddress] = { t: "d", v: val2 };
         } else {
-          ws[cellAddress] = { t: "s", v: String(val2) };
+          const text = String(val2);
+          const num = converters[c]?.(text) ?? null;
+          ws[cellAddress] = num !== null ? { t: "n", v: num } : { t: "s", v: text };
         }
       }
     }

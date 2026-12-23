@@ -10,6 +10,7 @@ import {
   sanitizeFileName,
 } from '../lib/export-engine';
 import { executeRecipe } from '../lib/recipe-engine';
+import { inferColumnTypes } from '../lib/type-inference';
 import { ColumnSchema, RecipeStep } from '../types';
 
 describe('TASK-FNC-06 — CSV/XLSX Export Studio & Serialization Engine', () => {
@@ -205,6 +206,95 @@ describe('TASK-FNC-06 — CSV/XLSX Export Studio & Serialization Engine', () => 
       const headers = XLSX.utils.sheet_to_json(worksheet, { header: 1 }) as string[][];
       assert.equal(headers.length, 1);
       assert.deepEqual(headers[0], sampleColumns.map((c) => c.name));
+    });
+  });
+
+  // =========================================================================
+  // 2b. SEL ANGKA XLSX DARI STRING CSV
+  // =========================================================================
+  describe('2b. Kolom Numeric hasil CSV menjadi sel angka di XLSX', () => {
+    const numericColumn: ColumnSchema[] = [{ id: 'nilai', name: 'nilai', type: 'Numeric' }];
+
+    /** Mengekspor satu kolom lalu membaca kembali [tipe, nilai] tiap sel. */
+    function exportCells(values: unknown[], columns: ColumnSchema[] = numericColumn) {
+      const name = columns[0].name;
+      const buffer = serializeToXlsx(values.map((v) => ({ [name]: v })), columns, { sheetName: 'S' });
+      const sheet = XLSX.read(buffer, { type: 'array' }).Sheets['S'];
+      return values.map((_, i) => {
+        const cell = sheet[`A${i + 2}`];
+        return cell ? [cell.t, cell.v] : null;
+      });
+    }
+
+    it('2b.1. CSV kode,harga: harga menjadi angka, kode dengan nol di depan tetap teks', () => {
+      const parsed = Papa.parse<Record<string, string>>('kode,harga\n0123,15000', {
+        header: true,
+        dynamicTyping: false,
+      });
+      const columns = inferColumnTypes(['kode', 'harga'], parsed.data);
+      const sheet = XLSX.read(serializeToXlsx(parsed.data, columns, { sheetName: 'S' }), { type: 'array' }).Sheets['S'];
+
+      assert.deepEqual([sheet.A2.t, sheet.A2.v], ['s', '0123']);
+      assert.deepEqual([sheet.B2.t, sheet.B2.v], ['n', 15000]);
+    });
+
+    it('2b.2. Format internasional dikonversi', () => {
+      assert.deepEqual(exportCells(['-12.5', '0.125', ' 42 ', '1,234.56', '1.5e-7', '0']), [
+        ['n', -12.5], ['n', 0.125], ['n', 42], ['n', 1234.56], ['n', 1.5e-7], ['n', 0],
+      ]);
+    });
+
+    it('2b.3. Format Indonesia dikonversi, termasuk 1.500 sebagai seribu lima ratus', () => {
+      assert.deepEqual(exportCells(['1.500,25', '1.500', '12,5', '-1.234.567', '0,125']), [
+        ['n', 1500.25], ['n', 1500], ['n', 12.5], ['n', -1234567], ['n', 0.125],
+      ]);
+    });
+
+    it('2b.4. regionalFormat dari inferensi tetap dipakai saat baris pembuktinya sudah dihapus', () => {
+      const columns: ColumnSchema[] = [{
+        id: 'nilai', name: 'nilai', type: 'Numeric',
+        profile: { inferredType: 'Numeric', confidenceScore: 100, regionalFormat: 'Decimal Comma' },
+      }];
+      assert.deepEqual(exportCells(['1.500'], columns), [['n', 1500]]);
+    });
+
+    it('2b.5. Bentuk ambigu mengikuti bukti di kolom, dan tetap teks jika buktinya tidak ada atau bertentangan', () => {
+      assert.deepEqual(exportCells(['3.142', '2.71']), [['n', 3.142], ['n', 2.71]]);
+      assert.deepEqual(exportCells(['1.500', '2.000']), [['s', '1.500'], ['s', '2.000']]);
+      assert.deepEqual(exportCells(['1.500', '2.71', '12,5']), [['s', '1.500'], ['n', 2.71], ['n', 12.5]]);
+    });
+
+    it('2b.6. Nol di depan tetap teks', () => {
+      assert.deepEqual(exportCells(['0123', '-007', '00', '00,5']), [
+        ['s', '0123'], ['s', '-007'], ['s', '00'], ['s', '00,5'],
+      ]);
+    });
+
+    it('2b.7. Angka yang presisinya akan hilang tetap teks', () => {
+      // Excel hanya menampilkan 15 digit, jadi bilangan bulat 16 digit seperti nomor kartu ikut dijaga.
+      assert.deepEqual(exportCells(['999999999999999', '3171234567890123', '12345678901234567890', '0.12345678901234567890', '1e999']), [
+        ['n', 999999999999999],
+        ['s', '3171234567890123'],
+        ['s', '12345678901234567890'],
+        ['s', '0.12345678901234567890'],
+        ['s', '1e999'],
+      ]);
+      // Desimal panjang yang tepat sama setelah dibaca ulang tetap angka.
+      assert.deepEqual(exportCells(['0.30000000000000004']), [['n', 0.30000000000000004]]);
+    });
+
+    it('2b.8. Nilai yang bukan angka polos tetap teks dan sel kosong tetap kosong', () => {
+      assert.deepEqual(exportCells(['N/A', '+628123', '0x10', 'Infinity', '1.50.0', '12E5', '']), [
+        ['s', 'N/A'], ['s', '+628123'], ['s', '0x10'], ['s', 'Infinity'], ['s', '1.50.0'], ['s', '12E5'], null,
+      ]);
+    });
+
+    it('2b.9. Kolom bertipe Text tidak dikonversi dan ekspor CSV tidak berubah', () => {
+      assert.deepEqual(exportCells(['15000'], [{ id: 'k', name: 'k', type: 'Text' }]), [['s', '15000']]);
+      assert.equal(
+        serializeToCsv([{ nilai: '1.500,25' }, { nilai: '0123' }], numericColumn, { includeBom: false }),
+        'nilai\r\n"1.500,25"\r\n0123'
+      );
     });
   });
 
