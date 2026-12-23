@@ -104,7 +104,7 @@ describe('DATAWISE ROUTING REFACTOR — Separate Home, Dataset, Profiling & Anal
 
       assert.ok(html.includes('Selamat datang di DataWise'), 'Harus menampilkan judul sambutan');
       assert.ok(html.includes('Unggah Dataset Anda'), 'Harus menampilkan area dropzone upload');
-      assert.ok(html.includes('Ringkasan Dataset'), 'Harus menampilkan overview ringkasan');
+      assert.ok(html.includes('Belum punya berkas?'), 'Harus menawarkan dataset contoh');
     });
 
     it('2.2. Beranda TIDAK merender Data Grid lengkap atau tabel interaktif', () => {
@@ -200,10 +200,10 @@ describe('DATAWISE ROUTING REFACTOR — Separate Home, Dataset, Profiling & Anal
       // Saat ada dataset aktif: tampilkan Data Cleaning Studio nyata
       useDatasetStore.getState().setDataset(dummyDataset, []);
       const htmlActive = renderPage(PembersihanPage as React.ComponentType<Record<string, unknown>>, { _testDataset: dummyDataset });
-      assert.ok(htmlActive.includes('Data Cleaning Studio'));
-      assert.ok(htmlActive.includes('Immutable Recipe Engine'));
+      assert.ok(htmlActive.includes('Pembersihan Data'));
+      assert.ok(htmlActive.includes('Data asli tetap utuh'));
       assert.ok(htmlActive.includes('Hapus Baris Kosong'));
-      assert.ok(htmlActive.includes('Imputasi Nilai'));
+      assert.ok(htmlActive.includes('Isi Sel Kosong'));
 
       // Cleanup
       useDatasetStore.getState().clearDataset();
@@ -219,7 +219,7 @@ describe('DATAWISE ROUTING REFACTOR — Separate Home, Dataset, Profiling & Anal
       // Saat ada dataset aktif: tampilkan Visualization Studio nyata
       useDatasetStore.getState().setDataset(dummyDataset, []);
       const htmlActive = renderPage(VisualisasiPage as React.ComponentType<Record<string, unknown>>, { _testDataset: dummyDataset });
-      assert.ok(htmlActive.includes('Visualization Studio'));
+      assert.ok(htmlActive.includes('Visualisasi Data'));
       assert.ok(htmlActive.includes('Bar Chart'));
       assert.ok(htmlActive.includes('Histogram'));
       assert.ok(htmlActive.includes('Line Chart'));
@@ -240,7 +240,7 @@ describe('DATAWISE ROUTING REFACTOR — Separate Home, Dataset, Profiling & Anal
       // Saat ada dataset aktif: tampilkan Export Studio nyata
       useDatasetStore.getState().setDataset(dummyDataset, []);
       const htmlActive = renderPage(EksporPage as React.ComponentType<Record<string, unknown>>, { _testDataset: dummyDataset });
-      assert.ok(htmlActive.includes('Export Studio'));
+      assert.ok(htmlActive.includes('Ekspor Dataset'));
       assert.ok(htmlActive.includes('CSV (Comma-Separated)'));
       assert.ok(htmlActive.includes('Microsoft Excel (.xlsx)'));
       assert.ok(htmlActive.includes('Unduh Dataset (CSV)'));

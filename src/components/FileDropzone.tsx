@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { useDatasetStore } from '@/store/dataset-store';
 import { workerClient } from '@/lib/worker-client';
 import { WorkerParseSuccessResponse, WorkerInspectSuccessResponse } from '@/types';
-import { UploadCloud, FileSpreadsheet, FileText, AlertTriangle, FileQuestion, Loader2, RotateCcw, FolderOpen, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { Upload, FileSpreadsheet, AlertTriangle, FileQuestion, RefreshCw, FolderOpen } from 'lucide-react';
+import { formatBytes } from '@/lib/format';
 
 const CSV_LIMIT = 30 * 1024 * 1024;
 const EXCEL_LIMIT = 15 * 1024 * 1024;
@@ -22,18 +23,19 @@ const generateFileId = () => {
 };
 
 export function FileDropzone() {
-  const { setDataset, startProcessing, stopProcessing, setError, clearError, isProcessing, activeDataset } = useDatasetStore();
+  const { setDataset, startProcessing, stopProcessing, setError, clearError, error, isProcessing, activeDataset } = useDatasetStore();
   
   const [dragActive, setDragActive] = useState(false);
   const [importState, setImportState] = useState<ImportState>('IDLE');
   
   const [pendingFile, setPendingFile] = useState<File | null>(null);
-  const [loadedFile, setLoadedFile] = useState<File | null>(null);
+  const { importSource, setImportSource } = useDatasetStore();
+  const loadedFile = importSource?.file ?? null;
   const [sheetNames, setSheetNames] = useState<readonly string[]>([]);
-  const [selectedSheet, setSelectedSheet] = useState<string>('');
-  const [delimiter, setDelimiter] = useState<string>(''); // empty means auto
+  const [selectedSheet, setSelectedSheet] = useState<string>(importSource?.sheet ?? '');
+  const [delimiter, setDelimiter] = useState<string>(importSource?.delimiter ?? ''); // empty means auto
   const [hasHeader, setHasHeader] = useState<boolean>(true); // TASK-FIX-02: Baris pertama adalah header vs data
-  const [isSampleMode, setIsSampleMode] = useState(false);
+  const [isSampleMode, setIsSampleMode] = useState(importSource?.sample ?? false);
   const [currentTaskId, setCurrentTaskId] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -41,7 +43,6 @@ export function FileDropzone() {
   const resetState = () => {
     setImportState('IDLE');
     setPendingFile(null);
-    setLoadedFile(null);
     setSheetNames([]);
     setSelectedSheet('');
     setDelimiter('');
@@ -67,14 +68,6 @@ export function FileDropzone() {
   const getExtension = (filename: string) => {
     const parts = filename.split('.');
     return parts.length > 1 ? `.${parts.pop()?.toLowerCase()}` : '';
-  };
-
-  const formatSize = (bytes: number) => {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   };
 
   const processFile = (file: File) => {
@@ -172,7 +165,7 @@ export function FileDropzone() {
       stopProcessing();
       setCurrentTaskId(null);
       setPendingFile(null);
-      setLoadedFile(file);
+      setImportSource({ file, sheet: targetSheet, delimiter: parseDelimiter, sample });
     } catch (error: unknown) {
       const err = error as Error;
       if (err.message !== 'Task Cancelled') {
@@ -230,36 +223,72 @@ export function FileDropzone() {
     }
   };
 
+  // Files queued from outside the dropzone (sample datasets, command palette)
+  const pendingImport = useDatasetStore((s) => s.pendingImport);
+  useEffect(() => {
+    if (!pendingImport) return;
+    const file = useDatasetStore.getState().consumePendingImport();
+    if (!file) return;
+    clearError();
+    // Syncing with an external queue (store), not derived state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPendingFile(file);
+    setSelectedSheet('');
+    setIsSampleMode(false);
+    executeParse(file, '', false, '', true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingImport]);
+
+  // An import error belongs to this box. Leaving the page must not carry it into the other modules.
+  useEffect(() => () => clearError(), [clearError]);
+
+  const errorNote = error && (
+    <p role="alert" className="mb-3 flex items-start gap-2.5 rounded-lg bg-rose-50 px-3.5 py-2.5 text-sm text-rose-800">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+      {error}
+    </p>
+  );
+
+  const selectClass =
+    'h-8 bg-card border border-slate-200 text-[13px] rounded-md pl-2.5 pr-7 text-slate-700 focus:ring-2 focus:ring-brand/25 focus:border-brand outline-none transition-colors';
+
   // Compact dataset bar when dataset is loaded
   if (activeDataset && importState === 'IDLE' && !isProcessing) {
     const isCsv = loadedFile && (loadedFile.name.toLowerCase().endsWith('.csv') || loadedFile.name.toLowerCase().endsWith('.tsv'));
 
     return (
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between text-slate-800 gap-4">
+      <div>
+      {errorNote}
+      <div className="bg-card rounded-xl border border-slate-200 p-4 sm:px-5 shadow-xs flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 border border-teal-100 text-[#0F766E] shadow-2xs">
-            <FileSpreadsheet className="h-5 w-5" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+            <FileSpreadsheet className="h-5 w-5" strokeWidth={1.8} />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <p className="text-sm font-bold text-slate-900 truncate tracking-tight">{activeDataset.name}</p>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+              <p className="text-[15px] font-medium text-slate-900 truncate">{activeDataset.name}</p>
+              <span className="inline-flex items-center gap-1.5 h-5 px-2 rounded-full text-[11.5px] font-medium bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-200/80">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
                 Aktif
               </span>
             </div>
-            <p className="text-xs text-slate-500 font-mono mt-0.5">
-              {formatSize(activeDataset.fileSize || 0)} • {activeDataset.availableSheets && activeDataset.availableSheets.length > 1 ? `Sheet: ${activeDataset.availableSheets[0]}` : (activeDataset.hasHeader === false ? 'CSV/TSV (Tanpa Header)' : 'CSV/TSV')}
+            <p className="text-[12.5px] text-slate-500 mt-0.5 tabular-nums">
+              {formatBytes(activeDataset.fileSize || 0)},{' '}
+              {activeDataset.availableSheets && activeDataset.availableSheets.length > 1
+                ? `sheet ${activeDataset.availableSheets[0]}`
+                : activeDataset.hasHeader === false
+                  ? 'CSV/TSV tanpa header'
+                  : 'CSV/TSV'}
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2.5">
           {isCsv && (
             <>
-              <div className="flex items-center gap-1.5 text-xs">
-                <label className="text-slate-500 font-medium">Struktur:</label>
-                <select 
-                  className="bg-slate-50 border border-slate-200 text-xs rounded-lg px-2.5 py-1.5 text-slate-700 font-medium focus:ring-2 focus:ring-[#0F766E]/30 focus:border-[#0F766E] outline-none transition-colors"
+              <label className="flex items-center gap-2 text-[13px] text-slate-500">
+                Baris pertama
+                <select
+                  className={selectClass}
                   value={activeDataset.hasHeader !== false ? 'header' : 'data'}
                   onChange={(e) => {
                     const newHeader = e.target.value === 'header';
@@ -270,19 +299,19 @@ export function FileDropzone() {
                   }}
                   aria-label="Ubah mode struktur baris pertama"
                 >
-                  <option value="header">Baris pertama adalah header</option>
-                  <option value="data">Baris pertama adalah data</option>
+                  <option value="header">Berisi nama kolom</option>
+                  <option value="data">Langsung data</option>
                 </select>
-              </div>
+              </label>
 
-              <div className="flex items-center gap-1.5 text-xs">
-                <label className="text-slate-500 font-medium">Delimiter:</label>
-                <select 
-                  className="bg-slate-50 border border-slate-200 text-xs rounded-lg px-2.5 py-1.5 text-slate-700 font-medium focus:ring-2 focus:ring-[#0F766E]/30 focus:border-[#0F766E] outline-none transition-colors"
-                  value={delimiter}
+              <label className="flex items-center gap-2 text-[13px] text-slate-500">
+                Pemisah kolom
+                <select
+                  className={selectClass}
+                  value={importSource?.delimiter ?? ''}
                   onChange={(e) => {
                     if (loadedFile) {
-                      executeParse(loadedFile, '', isSampleMode, e.target.value, hasHeader);
+                      executeParse(loadedFile, '', isSampleMode, e.target.value, activeDataset.hasHeader !== false);
                     }
                   }}
                   aria-label="Ubah pemisah kolom delimiter"
@@ -290,40 +319,50 @@ export function FileDropzone() {
                   <option value="">Otomatis</option>
                   <option value=",">Koma (,)</option>
                   <option value=";">Titik Koma (;)</option>
-                  <option value={"\t"}>Tab</option>
+                  <option value={'\t'}>Tab</option>
                 </select>
-              </div>
+              </label>
             </>
           )}
-          <label className="cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-3 py-1.5 rounded-lg text-xs flex items-center gap-1.5 border border-slate-200/80 transition-colors focus-within:ring-2 focus-within:ring-[#0F766E]/50">
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Ganti Dataset</span>
-            <input type="file" className="hidden" accept=".csv,.tsv,.xlsx,.xls" onChange={handleChange} ref={inputRef} />
+          <label className="cursor-pointer h-8 inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 text-[13px] font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 transition-colors focus-within:ring-2 focus-within:ring-brand/40">
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Ganti berkas</span>
+            <input type="file" className="sr-only" accept=".csv,.tsv,.xlsx,.xls" onChange={handleChange} ref={inputRef} />
           </label>
         </div>
+      </div>
       </div>
     );
   }
 
   return (
-    <div className="w-full">
+    <div className="flex w-full flex-col">
+      {errorNote}
       {importState === 'WARNING_SIZE' && pendingFile && (
-        <div className="mb-4 p-5 border-l-4 border-amber-500 bg-amber-50 rounded-2xl border border-amber-200 shadow-xs">
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-5">
           <div className="flex items-start gap-3.5">
             <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
             <div className="space-y-1.5">
-              <h3 className="text-sm font-bold text-amber-900">Ukuran File Besar ({formatSize(pendingFile.size)})</h3>
-              <p className="text-xs text-amber-800 leading-relaxed">
-                File ini melebihi rekomendasi ukuran pemrosesan lokal ({(pendingFile.name.endsWith('.csv') || pendingFile.name.endsWith('.tsv')) ? '30 MB' : '15 MB'}). Memproses seluruh data dapat memperlambat browser Anda tergantung spesifikasi perangkat keras.
+              <h3 className="text-[15px] font-medium text-amber-900">Ukuran File Besar ({formatBytes(pendingFile.size)})</h3>
+              <p className="text-[13.5px] text-amber-800 leading-relaxed">
+                File ini melebihi rekomendasi ukuran pemrosesan lokal (
+                {pendingFile.name.endsWith('.csv') || pendingFile.name.endsWith('.tsv') ? '30 MB' : '15 MB'}). Memproses
+                seluruh data dapat memperlambat browser, tergantung spesifikasi perangkat Anda.
               </p>
               <div className="flex flex-wrap items-center gap-2 pt-2">
-                <button onClick={() => handleWarningAction('continue')} className="bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors shadow-2xs">
+                <button
+                  onClick={() => handleWarningAction('continue')}
+                  className="h-8 rounded-md bg-amber-600 px-3.5 text-[13px] font-medium text-white dark:text-black hover:bg-amber-700 transition-colors"
+                >
                   Lanjutkan (Penuh)
                 </button>
-                <button onClick={() => handleWarningAction('sample')} className="bg-white border border-amber-300 text-amber-800 hover:bg-amber-100 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors shadow-2xs">
+                <button
+                  onClick={() => handleWarningAction('sample')}
+                  className="h-8 rounded-md border border-amber-300 bg-card px-3.5 text-[13px] font-medium text-amber-800 hover:bg-amber-100 transition-colors"
+                >
                   Muat Sampel (10k Baris)
                 </button>
-                <button onClick={() => handleWarningAction('cancel')} className="text-amber-700 hover:text-amber-950 font-semibold text-xs px-2.5 py-1.5">
+                <button onClick={() => handleWarningAction('cancel')} className="h-8 px-2.5 text-[13px] font-medium text-amber-800 hover:text-amber-950">
                   Batalkan
                 </button>
               </div>
@@ -333,31 +372,36 @@ export function FileDropzone() {
       )}
 
       {importState === 'SELECT_SHEET' && pendingFile && (
-        <div className="mb-4 p-6 border border-slate-200/90 rounded-2xl bg-white shadow-xs">
+        <div className="mb-4 rounded-xl border border-border bg-card p-6 shadow-xs">
           <div className="flex items-start gap-3.5">
-            <FileQuestion className="h-5 w-5 text-[#0F766E] shrink-0 mt-0.5" />
+            <FileQuestion className="h-5 w-5 text-brand shrink-0 mt-0.5" />
             <div className="w-full">
-              <h3 className="text-sm font-bold text-slate-900">Pilih Lembar Kerja Excel (Worksheet)</h3>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+              <h3 className="text-[15px] font-medium text-slate-900">Pilih Lembar Kerja Excel (Worksheet)</h3>
+              <p className="text-[13.5px] text-slate-500 mt-1 leading-relaxed">
                 Workbook &quot;{pendingFile.name}&quot; memuat beberapa sheet. Tentukan sheet yang ingin diproses:
               </p>
               <div className="mt-3.5 max-w-sm">
-                <select 
-                  className="w-full border-slate-200 rounded-xl py-2 px-3 text-xs bg-slate-50 focus:ring-2 focus:ring-[#0F766E]/40 border font-medium text-slate-800 outline-none"
+                <select
+                  className="w-full h-9 rounded-md border border-border bg-card px-3 text-[13.5px] text-slate-800 focus:ring-2 focus:ring-brand/25 focus:border-brand outline-none"
                   value={selectedSheet}
                   onChange={(e) => setSelectedSheet(e.target.value)}
                   aria-label="Pilih worksheet Excel"
                 >
-                  {sheetNames.map(name => (
-                    <option key={name} value={name}>{name}</option>
+                  {sheetNames.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
                   ))}
                 </select>
               </div>
               <div className="flex items-center gap-2.5 mt-4">
-                <button onClick={() => executeParse(pendingFile, selectedSheet, isSampleMode, delimiter, hasHeader)} className="bg-[#0F766E] hover:bg-[#115E59] text-white px-4 py-2 rounded-xl text-xs font-semibold transition-colors shadow-2xs">
+                <button
+                  onClick={() => executeParse(pendingFile, selectedSheet, isSampleMode, delimiter, hasHeader)}
+                  className="h-9 rounded-md bg-primary px-4 text-[13.5px] font-medium text-primary-foreground hover:bg-primary/85 transition-colors"
+                >
                   Proses Sheet Terpilih
                 </button>
-                <button onClick={cancelImport} className="text-slate-500 hover:text-slate-800 font-semibold text-xs px-3 py-2">
+                <button onClick={cancelImport} className="h-9 px-3 text-[13.5px] font-medium text-slate-500 hover:text-slate-800">
                   Batalkan
                 </button>
               </div>
@@ -367,107 +411,52 @@ export function FileDropzone() {
       )}
 
       {importState === 'IDLE' && !activeDataset && !isProcessing && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-7 shadow-xs">
-          <div 
-            className={`border-2 border-dashed rounded-xl p-8 sm:p-12 text-center transition-all flex flex-col items-center justify-center
-              ${dragActive ? 'border-[#0F766E] bg-teal-50/40 ring-4 ring-teal-500/10' : 'border-slate-200/90 hover:border-[#0F766E]/40 bg-slate-50/25'}
-            `}
-            onDragEnter={handleDrag}
-            onDragLeave={handleDrag}
-            onDragOver={handleDrag}
-            onDrop={handleDrop}
-          >
-            <div className="flex justify-center mb-4">
-              <div className={`flex h-16 w-16 items-center justify-center rounded-2xl transition-all shadow-2xs ${dragActive ? 'bg-teal-100 scale-105' : 'bg-teal-50 border border-teal-100/70'}`}>
-                <UploadCloud className="h-8 w-8 text-[#0F766E]" />
-              </div>
-            </div>
-            
-            <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight mb-1.5">Unggah Dataset Anda</h2>
-            <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto mb-1 leading-relaxed">
-              Tarik dan letakkan berkas di sini, atau telusuri penyimpanan komputer Anda untuk memulai eksplorasi data seketika.
-            </p>
-            <p className="text-xs text-slate-400 max-w-lg mx-auto mb-5">
-              Mendukung CSV, TSV, XLSX, dan XLS dengan batas ukuran 30MB (CSV/TSV) atau 15MB (Excel).
+        <div
+          className={`flex flex-1 flex-col justify-center rounded-xl border border-dashed bg-card px-6 py-12 transition-colors duration-150 sm:py-16 ${
+            dragActive ? 'border-brand bg-teal-50' : 'border-slate-300'
+          }`}
+          onDragEnter={handleDrag}
+          onDragLeave={handleDrag}
+          onDragOver={handleDrag}
+          onDrop={handleDrop}
+        >
+          <div className="mx-auto flex max-w-md flex-col items-center text-center">
+            <Upload className={`h-6 w-6 transition-transform duration-200 ${dragActive ? '-translate-y-1 text-brand' : 'text-slate-500'}`} strokeWidth={1.6} />
+            <h2 className="mt-4 text-lg font-medium tracking-[-0.01em] text-slate-900">Unggah Dataset Anda</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              {dragActive ? 'Lepaskan berkas untuk mulai membaca.' : 'Tarik berkas ke sini, atau pilih dari komputer.'}
             </p>
 
-            <div className="mb-5">
-              <label className="cursor-pointer inline-flex items-center gap-2 bg-[#0F766E] hover:bg-[#115E59] active:bg-[#134E4A] text-white px-6 py-2.5 rounded-xl font-semibold text-xs sm:text-sm transition-all shadow-xs hover:shadow-sm focus-within:ring-2 focus-within:ring-[#0F766E]/50 focus-within:ring-offset-2">
-                <FolderOpen className="h-4 w-4" />
-                <span>Pilih File dari Komputer</span>
-                <input type="file" className="hidden" accept=".csv,.tsv,.xlsx,.xls" onChange={handleChange} ref={inputRef} />
-              </label>
-            </div>
+            <label className="mt-5 inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/85 focus-within:ring-2 focus-within:ring-brand/50 focus-within:ring-offset-2 focus-within:ring-offset-card">
+              <FolderOpen className="h-4 w-4" />
+              Pilih berkas
+              <input type="file" className="sr-only" accept=".csv,.tsv,.xlsx,.xls" onChange={handleChange} ref={inputRef} />
+            </label>
+            <p className="mt-3 text-[13px] text-slate-500">CSV dan TSV sampai 30 MB, Excel sampai 15 MB</p>
 
-            {/* Ingestion options: Baris pertama adalah header vs data */}
-            <div className="pt-4 border-t border-slate-100 w-full max-w-md flex flex-col items-center gap-2 text-xs">
-              <span className="font-semibold text-slate-700">Struktur Baris Pertama:</span>
-              <div className="inline-flex rounded-xl border border-slate-200/90 p-1 bg-slate-100/80 text-xs shadow-2xs">
-                <button
-                  type="button"
-                  onClick={() => setHasHeader(true)}
-                  className={`px-3.5 py-1.5 rounded-lg font-medium text-xs transition-all ${
-                    hasHeader 
-                      ? 'bg-white text-[#0F766E] font-bold shadow-2xs border border-slate-200/60' 
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Baris pertama adalah header
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setHasHeader(false)}
-                  className={`px-3.5 py-1.5 rounded-lg font-medium text-xs transition-all ${
-                    !hasHeader 
-                      ? 'bg-white text-[#0F766E] font-bold shadow-2xs border border-slate-200/60' 
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Baris pertama adalah data
-                </button>
-              </div>
-              <p className="text-[11px] text-slate-500 text-center max-w-sm mt-0.5">
-                {hasHeader
-                  ? 'Gunakan baris 1 sebagai nama kolom dataset (skema variabel).'
-                  : 'Pertahankan baris 1 sebagai baris observasi data (nama kolom: Column 1, 2, ...).'}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-5 mt-6 pt-5 border-t border-slate-100 text-xs text-slate-500">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-100/80 border border-slate-200/60 font-mono text-[11px] text-slate-600">
-                <FileText className="h-3.5 w-3.5 text-slate-500" />
-                CSV / TSV (Maks 30MB)
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-100/80 border border-slate-200/60 font-mono text-[11px] text-slate-600">
-                <FileSpreadsheet className="h-3.5 w-3.5 text-slate-500" />
-                Excel (Maks 15MB)
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-teal-50 border border-teal-100 text-[#0F766E] font-semibold text-[11px]">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#0F766E]" />
-                100% Pemrosesan Lokal (Zero-Server)
-              </span>
-            </div>
+            <label className="mt-7 flex cursor-pointer items-center gap-2.5 text-sm text-slate-700">
+              <input type="checkbox" checked={hasHeader} onChange={(e) => setHasHeader(e.target.checked)} className="h-4 w-4" />
+              Baris pertama berisi nama kolom
+            </label>
           </div>
         </div>
       )}
 
       {isProcessing && (
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-8 sm:p-12 text-center shadow-xs">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-50 border border-teal-100/80 mx-auto mb-4 shadow-2xs">
-            <Loader2 className="h-7 w-7 animate-spin text-[#0F766E]" />
-          </div>
-          <h3 className="text-base font-bold text-slate-900 mb-1">Sedang Memproses</h3>
-          <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto mb-5 leading-relaxed">
-            {useDatasetStore.getState().processingMessage || 'Harap tunggu, berkas sedang diproses di Web Worker lokal...'}
+        <div className="rounded-xl border border-slate-200 px-6 py-14 text-center" role="status" aria-live="polite">
+          <h3 className="text-[17px] font-medium text-slate-900">Membaca berkas</h3>
+          <p className="mt-1.5 text-[14px] text-slate-600 max-w-md mx-auto leading-relaxed">
+            {useDatasetStore.getState().processingMessage || 'Berkas sedang dibaca di perangkat ini.'}
           </p>
-          <div>
-            <button 
-              onClick={cancelImport} 
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
-            >
-              Batalkan Proses
-            </button>
+          <div className="relative mx-auto mt-6 h-1 w-56 overflow-hidden rounded-full bg-slate-200">
+            <span className="absolute inset-y-0 left-0 w-1/3 rounded-full bg-brand animate-[indeterminate_1.2s_ease-in-out_infinite]" />
           </div>
+          <button
+            onClick={cancelImport}
+            className="mt-7 inline-flex h-8 items-center rounded-md border border-border bg-card px-3.5 text-[13px] font-medium text-slate-700 hover:border-rose-200 hover:text-rose-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+          >
+            Batalkan Proses
+          </button>
         </div>
       )}
     </div>

@@ -1,5 +1,15 @@
 import { create } from 'zustand';
-import { Dataset, DataType, RecipeStep } from '../types';
+import { AnalysisRecommendation, Dataset, DataType, RecipeStep } from '../types';
+
+export type ChartRequest = NonNullable<AnalysisRecommendation['chartConfigSuggestion']>;
+
+/** Where the active dataset came from, so it can be read again with other settings. */
+export interface ImportSource {
+  file: File;
+  sheet: string;
+  delimiter: string;
+  sample: boolean;
+}
 
 interface DatasetState {
   // --- Data States ---
@@ -16,8 +26,21 @@ interface DatasetState {
   processingMessage: string | null;
   error: string | null;
 
+  // --- Workspace UI States ---
+  /** File queued from outside the dropzone (sample datasets, command palette). */
+  pendingImport: File | null;
+  /** A chart suggested on another page; the chart page opens with it once. */
+  chartRequest: ChartRequest | null;
+  importSource: ImportSource | null;
+  commandPaletteOpen: boolean;
+
   // --- Actions ---
   setDataset: (dataset: Dataset, preview?: readonly Record<string, unknown>[]) => void;
+  requestImport: (file: File) => void;
+  setImportSource: (source: ImportSource | null) => void;
+  requestChart: (request: ChartRequest | null) => void;
+  consumePendingImport: () => File | null;
+  setCommandPaletteOpen: (open: boolean) => void;
   clearDataset: () => void;
   
   // Status management
@@ -37,7 +60,7 @@ interface DatasetState {
   ) => void;
 }
 
-export const useDatasetStore = create<DatasetState>((set) => ({
+export const useDatasetStore = create<DatasetState>((set, get) => ({
   activeDataset: null,
   datasetPreview: [],
   dataQualityStats: null,
@@ -49,6 +72,23 @@ export const useDatasetStore = create<DatasetState>((set) => ({
   currentTaskId: null,
   processingMessage: null,
   error: null,
+
+  pendingImport: null,
+  chartRequest: null,
+  importSource: null,
+  commandPaletteOpen: false,
+  requestChart: (chartRequest) => set({ chartRequest }),
+  setImportSource: (importSource) => set({ importSource }),
+
+  requestImport: (file) => set(() => ({ pendingImport: file, error: null })),
+
+  consumePendingImport: () => {
+    const file = get().pendingImport;
+    if (file) set(() => ({ pendingImport: null }));
+    return file;
+  },
+
+  setCommandPaletteOpen: (open) => set(() => ({ commandPaletteOpen: open })),
 
   setDataset: (dataset, preview = []) => 
     set(() => ({ 

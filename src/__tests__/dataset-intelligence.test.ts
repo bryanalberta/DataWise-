@@ -466,7 +466,7 @@ describe('TASK-DI-01 — DataWise Dataset Intelligence Engine & UI Acceptance Te
       assert.strictEqual(getConfidenceLabel('MEDIUM'), 'Sedang');
       assert.strictEqual(getConfidenceLabel('LOW'), 'Rendah');
 
-      assert.strictEqual(getRoleLabel('IDENTIFIER'), 'Identifier / Kunci');
+      assert.strictEqual(getRoleLabel('IDENTIFIER'), 'Kode unik');
       assert.strictEqual(getRoleLabel('CONSTANT'), 'Konstan (Tanpa Variasi)');
       assert.strictEqual(getRoleLabel('CATEGORY'), 'Kategori');
     });
@@ -524,7 +524,7 @@ describe('TASK-DI-01 — DataWise Dataset Intelligence Engine & UI Acceptance Te
       const res = analyzeDatasetIntelligence(dataset, data);
       const missFinding = res.keyFindings.find((f) => f.category === 'QUALITY');
       assert.ok(missFinding, 'Harus mendeteksi temuan missing value');
-      assert.ok(missFinding?.numericalEvidence.formattedValue.includes('60.0%'));
+      assert.ok(missFinding?.numericalEvidence.formattedValue.includes('60%'));
       assert.ok(missFinding?.targetColumns.includes('notes'));
     });
 
@@ -555,7 +555,7 @@ describe('TASK-DI-01 — DataWise Dataset Intelligence Engine & UI Acceptance Te
       const res = analyzeDatasetIntelligence(dataset, data);
       const skewFinding = res.keyFindings.find((f) => f.category === 'DISTRIBUTION');
       assert.ok(skewFinding, 'Harus mendeteksi ketidakseimbangan distribusi kategori');
-      assert.ok(skewFinding?.numericalEvidence.formattedValue.includes('90.0%'));
+      assert.ok(skewFinding?.numericalEvidence.formattedValue.includes('90%'));
       assert.ok(skewFinding?.targetColumns.includes('tipe_user'));
     });
   });
@@ -943,9 +943,8 @@ describe('TASK-DI-01 — DataWise Dataset Intelligence Engine & UI Acceptance Te
 
       // Verifikasi komponen utama ter-render
       assert.ok(html.includes('Insight Dataset'));
-      assert.ok(html.includes('100% In-Memory Browser'));
       assert.ok(html.includes('Data Transaksi'));
-      assert.ok(html.includes('Confidence Tinggi'));
+      assert.ok(html.includes('Keyakinan tinggi'));
       assert.ok(html.includes('transaction_id'));
       assert.ok(html.includes('Identifier / Kunci'));
       assert.ok(html.includes('Kandidat Primary Key'));

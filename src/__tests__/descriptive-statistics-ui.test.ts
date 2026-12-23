@@ -54,7 +54,7 @@ describe('TASK-FNC-02 — Descriptive Statistics UI Component', () => {
     assert.ok(html.includes('Coba Lagi'), 'Harus menampilkan tombol coba lagi');
   });
 
-  it('4. Rendering metrik numerik lengkap dengan presisi 4 desimal dan tabular numerals (FR-07 / PRD 4.4)', () => {
+  it('4. Rendering metrik numerik lengkap dengan 4 desimal format Indonesia dan tabular numerals (FR-07 / PRD 4.4)', () => {
     const activeDataset: Dataset = {
       id: 'ds-1',
       name: 'iris.csv',
@@ -99,27 +99,27 @@ describe('TASK-FNC-02 — Descriptive Statistics UI Component', () => {
     assert.ok(html.includes('sepal_length'), 'Menampilkan nama kolom variabel');
 
     // Verifikasi Count & Missing
-    assert.ok(html.includes('Count (N Valid)'), 'Menampilkan baris Count');
+    assert.ok(html.includes('Jumlah data'), 'Menampilkan baris Count');
     assert.ok(html.includes('150'), 'Menampilkan jumlah baris N=150');
-    assert.ok(html.includes('Missing Count'), 'Menampilkan baris Missing');
+    assert.ok(html.includes('Kosong'), 'Menampilkan baris Missing');
 
     // Verifikasi pembulatan 4 angka desimal
-    assert.ok(html.includes('5.8433'), 'Mean dibulatkan 4 desimal (5.8433)');
-    assert.ok(html.includes('5.8000'), 'Median dibulatkan 4 desimal (5.8000)');
-    assert.ok(html.includes('0.8281'), 'Std Dev dibulatkan 4 desimal (0.8281)');
-    assert.ok(html.includes('0.6857'), 'Variance dibulatkan 4 desimal (0.6857)');
-    assert.ok(html.includes('4.3000'), 'Min dibulatkan 4 desimal (4.3000)');
-    assert.ok(html.includes('7.9000'), 'Max dibulatkan 4 desimal (7.9000)');
-    assert.ok(html.includes('5.1000'), 'Q1 dibulatkan 4 desimal (5.1000)');
-    assert.ok(html.includes('6.4000'), 'Q3 dibulatkan 4 desimal (6.4000)');
-    assert.ok(html.includes('1.3000'), 'IQR dibulatkan 4 desimal (1.3000)');
+    assert.ok(html.includes('5,8433'), 'Mean dibulatkan 4 desimal (5,8433)');
+    assert.ok(html.includes('5,8000'), 'Median dibulatkan 4 desimal (5,8000)');
+    assert.ok(html.includes('0,8281'), 'Std Dev dibulatkan 4 desimal (0,8281)');
+    assert.ok(html.includes('0,6857'), 'Variance dibulatkan 4 desimal (0,6857)');
+    assert.ok(html.includes('4,3000'), 'Min dibulatkan 4 desimal (4,3000)');
+    assert.ok(html.includes('7,9000'), 'Max dibulatkan 4 desimal (7,9000)');
+    assert.ok(html.includes('5,1000'), 'Q1 dibulatkan 4 desimal (5,1000)');
+    assert.ok(html.includes('6,4000'), 'Q3 dibulatkan 4 desimal (6,4000)');
+    assert.ok(html.includes('1,3000'), 'IQR dibulatkan 4 desimal (1,3000)');
 
     // Verifikasi CSS tabular numerals & monospace
     assert.ok(html.includes('tabular-nums'), 'Menggunakan tabular-nums untuk angka');
     assert.ok(html.includes('font-mono'), 'Menggunakan font monospace untuk angka');
   });
 
-  it('5. Membedakan nilai nol valid (0.0000) dari statistik tidak tersedia (N/A) (PRD 4.3.B & 4.4)', () => {
+  it('5. Membedakan nilai nol valid (0) dari statistik tidak tersedia (N/A) (PRD 4.3.B & 4.4)', () => {
     const activeDataset: Dataset = {
       id: 'ds-zero',
       name: 'zero_variance.csv',
@@ -131,7 +131,7 @@ describe('TASK-FNC-02 — Descriptive Statistics UI Component', () => {
       ],
     };
 
-    // Kolom dengan nilai identik 0 (Varians dan Std Dev = 0.0000)
+    // Kolom dengan nilai identik 0 (Varians dan Std Dev = 0)
     const zeroStats: NumericColumnStats = {
       count: 10,
       missing: 0,
@@ -148,7 +148,7 @@ describe('TASK-FNC-02 — Descriptive Statistics UI Component', () => {
       iqr: 0,
     };
 
-    // Kolom dengan N=1 (Varians dan Std Dev harus N/A, BUKAN 0.0000)
+    // Kolom dengan N=1 (Varians dan Std Dev harus N/A, BUKAN 0)
     const singleStats: NumericColumnStats = {
       count: 1,
       missing: 9,
@@ -176,8 +176,8 @@ describe('TASK-FNC-02 — Descriptive Statistics UI Component', () => {
 
     const html = renderWithMockStore({ activeDataset, descriptiveStats });
 
-    // Kolom zero_col harus menampilkan "0.0000"
-    assert.ok(html.includes('0.0000'), 'Nilai nol murni harus menampilkan 0.0000');
+    // Kolom zero_col harus menampilkan "0"
+    assert.ok(/>0<\/span>/.test(html), 'Nilai nol murni harus tampil sebagai 0, bukan N/A');
 
     // Kolom single_col harus menampilkan "N/A" untuk Varians & Std Dev dengan tooltip edukatif
     assert.ok(html.includes('N/A'), 'Nilai null harus menampilkan N/A');
@@ -260,8 +260,8 @@ describe('TASK-FNC-02 — Descriptive Statistics UI Component', () => {
 
     const html = renderWithMockStore({ activeDataset, descriptiveStats });
 
-    // Modus tunggal: 3.0000
-    assert.ok(html.includes('3.0000'), 'Modus tunggal ter-render format 4 desimal');
+    // Modus tunggal: 3
+    assert.ok(/>3<\/span>/.test(html), 'Modus bilangan bulat tampil tanpa desimal');
 
     // Multimodal badge: Multimodal (2 nilai)
     assert.ok(html.includes('Multimodal (2 nilai)'), 'Harus menampilkan badge Multimodal dengan jumlah nilai');

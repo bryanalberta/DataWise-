@@ -10,6 +10,7 @@ import {
   DatasetIntelligenceResult,
 } from '../types';
 import { isNativeMissing } from './data-quality';
+import { formatPercent } from './format';
 import { getCellValue } from './recipe-engine';
 
 /**
@@ -28,7 +29,11 @@ const CATEGORY_NAME_REGEX =
   /(^|_|\b)(type|tipe|category|kategori|status|genre|class|grade|level|behavior|action|aktivitas|peran|role|gender|jenis_kelamin|kelompok)($|_|\b)/i;
 
 const CURRENCY_NAME_REGEX =
-  /(^|_|\b)(price|harga|cost|biaya|salary|gaji|revenue|pendapatan|nominal|fare|tarif|amount|total_amount|bayar|ongkos)($|_|\b)/i;
+  /(^|_|\b)(price|harga|cost|biaya|salary|gaji|revenue|pendapatan|nominal|fare|tarif|amount|total_amount|bayar|ongkos|omzet|omset|profit|laba|sales|penjualan|rupiah|idr|rp|usd)($|_|\b)/i;
+
+/** Whole numbers of three digits or more look like codes; a name such as "Total" says they are not. */
+const MEASURE_NAME_REGEX =
+  /(^|_|\b)(total|subtotal|jumlah|qty|quantity|kuantitas|stok|stock|nilai|skor|score|count|poin|points|berat|weight|tinggi|height|luas|area|jarak|distance|populasi|population)($|_|\b)/i;
 
 const PERCENTAGE_NAME_REGEX =
   /(^|_|\b)(percent|percentage|persen|persentase|ratio|rasio|rate|tingkat|margin)($|_|\b)/i;
@@ -64,7 +69,7 @@ export function getConfidenceLabel(confidence: IntelligenceConfidence): 'Rendah'
 export function getRoleLabel(role: SemanticColumnRole): string {
   switch (role) {
     case 'IDENTIFIER':
-      return 'Identifier / Kunci';
+      return 'Kode unik';
     case 'NAME_LABEL':
       return 'Nama atau Label';
     case 'CATEGORY':
@@ -72,9 +77,9 @@ export function getRoleLabel(role: SemanticColumnRole): string {
     case 'DATE_TIME':
       return 'Tanggal / Waktu';
     case 'NUMERIC_METRIC':
-      return 'Metrik Numerik';
+      return 'Angka';
     case 'CURRENCY':
-      return 'Mata Uang / Finansial';
+      return 'Nilai uang';
     case 'PERCENTAGE':
       return 'Persentase / Rasio';
     case 'DURATION':
@@ -152,7 +157,7 @@ export function profileColumnSemantics(
       roleLabel: getRoleLabel('CONSTANT'),
       confidence: 'HIGH',
       confidenceLabel: 'Tinggi',
-      rationale: `Seluruh ${validCount.toLocaleString('id-ID')} observasi (100% baris) bernilai tunggal identik ("${String(sampleVal ?? '')}").`,
+      rationale: `Seluruh ${validCount.toLocaleString('id-ID')} baris terisi (100% baris) bernilai sama ("${String(sampleVal ?? '')}").`,
       evidence: {
         uniqueCount,
         uniquenessRatio,
@@ -182,7 +187,7 @@ export function profileColumnSemantics(
       roleLabel: getRoleLabel('BOOLEAN'),
       confidence: 'HIGH',
       confidenceLabel: 'Tinggi',
-      rationale: `Memiliki tepat 2 nilai biner diskrit (${Array.from(distinctSet).slice(0, 2).join(' / ')}).`,
+      rationale: `Hanya punya dua nilai (${Array.from(distinctSet).slice(0, 2).join(' / ')}).`,
       evidence: {
         uniqueCount,
         uniquenessRatio,
@@ -207,8 +212,8 @@ export function profileColumnSemantics(
       confidence: isDateTime ? 'HIGH' : 'MEDIUM',
       confidenceLabel: isDateTime ? 'Tinggi' : 'Sedang',
       rationale: isDateTime
-        ? 'Tipe data terinferensi sebagai tanggal atau stempel waktu terformat.'
-        : 'Nama kolom mengindikasikan informasi waktu atau tanggal observasi.',
+        ? 'Isinya berformat tanggal.'
+        : 'Nama kolom menunjukkan tanggal atau waktu.',
       evidence: {
         uniqueCount,
         uniquenessRatio,
@@ -226,6 +231,7 @@ export function profileColumnSemantics(
   const isCurrencyName = isNamedHeader && CURRENCY_NAME_REGEX.test(column.name);
   const isDurationName = isNamedHeader && DURATION_NAME_REGEX.test(column.name);
   const isPercentageName = isNamedHeader && PERCENTAGE_NAME_REGEX.test(column.name);
+  const isMeasureName = isNamedHeader && MEASURE_NAME_REGEX.test(column.name);
   const isIntegerIdPattern = validCount >= 5 && integerIdMatchCount / validCount >= 0.98;
   const isNameId = isNamedHeader && ID_NAME_REGEX.test(column.name);
   const isTextIdentifier =
@@ -236,7 +242,7 @@ export function profileColumnSemantics(
     !isCurrencyName &&
     !isDurationName &&
     !isPercentageName &&
-    (isNameId || isIntegerIdPattern);
+    (isNameId || (isIntegerIdPattern && !isMeasureName));
 
   if (isNameId || isTextIdentifier || isNumericIdentifier) {
     const isHighConf = isNameId || uniquenessRatio >= 0.95;
@@ -249,8 +255,8 @@ export function profileColumnSemantics(
       confidence: isHighConf ? 'HIGH' : 'MEDIUM',
       confidenceLabel: isHighConf ? 'Tinggi' : 'Sedang',
       rationale: isNameId
-        ? `Nama kolom dan rasio keunikan (${uniqueCount.toLocaleString('id-ID')} nilai unik) mengindikasikan identifier unik/relasional.`
-        : `Nilai observasi berupa rangkaian angka/kode pengenal terstruktur (${uniqueCount.toLocaleString('id-ID')} nilai unik).`,
+        ? `Namanya seperti kode, dengan ${uniqueCount.toLocaleString('id-ID')} nilai berbeda.`
+        : `Isinya berpola kode, dengan ${uniqueCount.toLocaleString('id-ID')} nilai berbeda.`,
       evidence: {
         uniqueCount,
         uniquenessRatio,
@@ -309,7 +315,7 @@ export function profileColumnSemantics(
       roleLabel: getRoleLabel('CATEGORY'),
       confidence: uniqueCount <= 15 || isNameCat ? 'HIGH' : 'MEDIUM',
       confidenceLabel: uniqueCount <= 15 || isNameCat ? 'Tinggi' : 'Sedang',
-      rationale: `Nilai diskrit berulang dengan kardinalitas rendah (${uniqueCount} kategori unik dari ${validCount.toLocaleString('id-ID')} observasi).`,
+      rationale: `Nilainya berulang: hanya ${uniqueCount} nilai berbeda di ${validCount.toLocaleString('id-ID')} baris.`,
       evidence: {
         uniqueCount,
         uniquenessRatio,
@@ -339,7 +345,7 @@ export function profileColumnSemantics(
       roleLabel: getRoleLabel('NAME_LABEL'),
       confidence: 'MEDIUM',
       confidenceLabel: 'Sedang',
-      rationale: `Teks diskrit dengan variasi nama atau entitas (${uniqueCount.toLocaleString('id-ID')} nilai unik).`,
+      rationale: `Teks dengan banyak nama berbeda (${uniqueCount.toLocaleString('id-ID')} nilai unik).`,
       evidence: {
         uniqueCount,
         uniquenessRatio,
@@ -365,7 +371,7 @@ export function profileColumnSemantics(
         roleLabel: getRoleLabel('DURATION'),
         confidence: 'HIGH',
         confidenceLabel: 'Tinggi',
-        rationale: 'Nama kolom mengindikasikan besaran waktu atau durasi terukur.',
+        rationale: 'Nama kolom menunjukkan lama waktu.',
         evidence: {
           uniqueCount,
           uniquenessRatio,
@@ -389,7 +395,7 @@ export function profileColumnSemantics(
         roleLabel: getRoleLabel('CURRENCY'),
         confidence: 'HIGH',
         confidenceLabel: 'Tinggi',
-        rationale: 'Nama kolom mengindikasikan nilai moneter atau finansial.',
+        rationale: 'Nama kolom menunjukkan nilai uang.',
         evidence: {
           uniqueCount,
           uniquenessRatio,
@@ -414,7 +420,7 @@ export function profileColumnSemantics(
         roleLabel: getRoleLabel('PERCENTAGE'),
         confidence: 'HIGH',
         confidenceLabel: 'Tinggi',
-        rationale: 'Nama kolom mengindikasikan nilai rasio atau persentase.',
+        rationale: 'Nama kolom menunjukkan persentase atau rasio.',
         evidence: {
           uniqueCount,
           uniquenessRatio,
@@ -438,7 +444,7 @@ export function profileColumnSemantics(
       roleLabel: getRoleLabel('NUMERIC_METRIC'),
       confidence: 'HIGH',
       confidenceLabel: 'Tinggi',
-      rationale: 'Variabel terukur kontinu bertipe numerik dengan sebaran nilai kuantitatif.',
+      rationale: 'Berisi angka yang bisa dihitung dan dibandingkan.',
       evidence: {
         uniqueCount,
         uniquenessRatio,
@@ -462,7 +468,7 @@ export function profileColumnSemantics(
       roleLabel: getRoleLabel('FREE_TEXT'),
       confidence: 'HIGH',
       confidenceLabel: 'Tinggi',
-      rationale: `String panjang dengan rata-rata ${Math.round(avgStrLength)} karakter per baris.`,
+      rationale: `Teks panjang, rata-rata ${Math.round(avgStrLength)} karakter per baris.`,
       evidence: {
         uniqueCount,
         uniquenessRatio,
@@ -485,7 +491,7 @@ export function profileColumnSemantics(
     roleLabel: getRoleLabel('UNKNOWN'),
     confidence: 'LOW',
     confidenceLabel: 'Rendah',
-    rationale: 'Bukti statistik dan pola nilai belum cukup untuk menentukan peran semantik spesifik.',
+    rationale: 'Pola isinya belum cukup jelas.',
     evidence: {
       uniqueCount,
       uniquenessRatio,
@@ -541,14 +547,14 @@ export function inferDatasetFamily(
   // 1. TIME-SERIES DATA
   // Ciri khas: Memuat Tanggal/Waktu utama + satu atau lebih metrik numerik kontinu tanpa ID aktor.
   if (dateTimeCount >= 1 && numericCount >= 1 && identifierCount === 0 && categoryCount <= 2) {
-    supportingFactors.push('Memuat sumbu waktu/tanggal observasi teratur.');
-    supportingFactors.push(`Memuat ${numericCount} metrik numerik yang berfluktuasi seiring waktu.`);
+    supportingFactors.push('Ada kolom tanggal atau waktu.');
+    supportingFactors.push(`Ada ${numericCount} kolom angka yang berubah seiring waktu.`);
 
     return {
       family: 'TIME_SERIES',
       label: 'Data Deret Waktu (Time-Series)',
       description:
-        'Dataset melacak pergerakan satu atau beberapa metrik kuantitatif sepanjang garis kronologis waktu.',
+        'Satu atau beberapa angka yang dicatat dari waktu ke waktu.',
       confidence: hasHeader ? 'HIGH' : 'MEDIUM',
       confidenceLabel: hasHeader ? 'Tinggi' : 'Sedang',
       supportingFactors,
@@ -561,15 +567,26 @@ export function inferDatasetFamily(
   const hasSurveyCol = columnProfiles.some((p) =>
     /(^|_|\b)(survey|survei|question|pertanyaan|q[0-9]|feedback|rating|skor|score|respondent)($|_|\b)/i.test(p.columnName)
   );
-  if (hasSurveyCol || (categoryCount >= 3 && categoryCount / columnProfiles.length >= 0.5)) {
-    supportingFactors.push('Memuat kolom indikator kuesioner, pertanyaan, atau umpan balik responden.');
-    supportingFactors.push(`Didominasi oleh variabel kategori pilihan ganda (${categoryCount} kolom).`);
+  // A "rating" column inside sales data is customer feedback on a transaction, not a survey:
+  // strong transaction evidence (transaction-named column, or money + date) takes precedence.
+  const hasTxNamedCol = columnProfiles.some((p) =>
+    /(^|_|\b)(order|tx|trx|transaction|transaksi|invoice|payment|pembayaran|sale|penjualan)($|_|\b)/i.test(p.columnName)
+  );
+  const hasStrongTxEvidence = hasTxNamedCol || (currencyCount >= 1 && dateTimeCount >= 1);
+  const categoryDominant = categoryCount >= 3 && categoryCount / columnProfiles.length >= 0.5;
+  if (!hasStrongTxEvidence && (hasSurveyCol || categoryDominant)) {
+    if (hasSurveyCol) {
+      supportingFactors.push('Ada kolom pertanyaan, skor, atau umpan balik.');
+    }
+    if (categoryDominant) {
+      supportingFactors.push(`Sebagian besar kolomnya berisi pilihan (${categoryCount} kolom).`);
+    }
 
     return {
       family: 'SURVEY_RESPONSES',
       label: 'Data Survei / Respons Kuesioner',
       description:
-        'Dataset memuat kumpulan jawaban survei responden yang didominasi variabel pilihan ganda dan skala ordinal.',
+        'Kumpulan jawaban responden, sebagian besar pilihan ganda atau skala.',
       confidence: hasSurveyCol ? 'HIGH' : 'MEDIUM',
       confidenceLabel: hasSurveyCol ? 'Tinggi' : 'Sedang',
       supportingFactors,
@@ -579,9 +596,7 @@ export function inferDatasetFamily(
 
   // 3. TRANSACTION DATA
   // Ciri khas: Currency / Amount, Tanggal/Waktu, dan ID Transaksi / Pelanggan.
-  const hasTxCol = columnProfiles.some((p) =>
-    /(^|_|\b)(order|tx|transaction|transaksi|invoice|payment|pembayaran|sale|penjualan)($|_|\b)/i.test(p.columnName)
-  );
+  const hasTxCol = hasTxNamedCol;
   if (
     hasTxCol ||
     (currencyCount >= 1 && dateTimeCount >= 1) ||
@@ -590,19 +605,19 @@ export function inferDatasetFamily(
       numericCount >= 1 &&
       !columnProfiles.some((p) => /(^|_|\b)(game|play|activity|aktivitas)($|_|\b)/i.test(p.columnName)))
   ) {
-    supportingFactors.push('Memuat pencatatan nilai moneter atau kuantitas transaksi.');
+    supportingFactors.push('Ada nilai uang atau jumlah barang.');
     if (dateTimeCount >= 1) {
-      supportingFactors.push('Memuat stempel waktu atau tanggal transaksi.');
+      supportingFactors.push('Ada tanggal transaksi.');
     }
     if (identifierCount >= 1) {
-      supportingFactors.push('Memuat kode identifikasi transaksi atau pelanggan.');
+      supportingFactors.push('Ada kode transaksi atau pelanggan.');
     }
 
     return {
       family: 'TRANSACTION',
       label: 'Data Transaksi / Finansial',
       description:
-        'Dataset berorientasi transaksi bisnis yang mencatat pertukaran nilai, tanggal pesanan, atau mutasi finansial.',
+        'Catatan jual beli atau pembayaran, lengkap dengan nilai dan waktunya.',
       confidence: hasHeader ? 'HIGH' : 'MEDIUM',
       confidenceLabel: hasHeader ? 'Tinggi' : 'Sedang',
       supportingFactors,
@@ -627,26 +642,31 @@ export function inferDatasetFamily(
     currencyCount === 0;
 
   if (hasEventKeyword || isMultiEventPattern) {
-    supportingFactors.push('Memuat kolom identifier (ID pengguna/aktor) dengan pola observasi berulang.');
-    supportingFactors.push(`Memuat ${categoryCount} kolom kategori tindakan atau status aktivitas.`);
+    supportingFactors.push('Ada ID pengguna yang muncul berulang kali.');
+    supportingFactors.push(`Ada ${categoryCount} kolom kategori tindakan atau status.`);
     if (nameLabelCount >= 1) {
-      supportingFactors.push('Memuat nama entitas atau item yang menjadi objek interaksi.');
+      supportingFactors.push('Ada nama barang atau layanan yang dipakai.');
     }
     if (numericCount >= 1) {
-      supportingFactors.push('Memuat metrik kuantitatif terkait besaran aktivitas.');
+      supportingFactors.push('Ada angka yang mengukur besarnya aktivitas.');
     }
 
     return {
       family: 'EVENT_LOG',
       label: 'Log Aktivitas / Event Log',
       description:
-        'Dataset mencatat urutan riwayat interaksi atau event yang dilakukan oleh entitas pengguna terhadap item/layanan tertentu.',
+        'Riwayat tindakan pengguna terhadap suatu barang atau layanan.',
       confidence: hasHeader ? 'HIGH' : 'MEDIUM',
       confidenceLabel: hasHeader ? 'Tinggi' : 'Sedang',
       supportingFactors,
       caveats,
     };
   }
+
+  // Columns that describe a person. Without them a passenger list looks just like a price list.
+  const hasPersonCol = columnProfiles.some((p) =>
+    /(^|_|\b)(age|umur|usia|sex|gender|jenis[_ ]kelamin|passenger(_?id)?|penumpang|patient|pasien|student|siswa|mahasiswa|karyawan|employee)($|_|\b)/i.test(p.columnName)
+  );
 
   // 5. PRODUCT / CATALOG DATA
   // Ciri khas: Nama produk/item, kategori, dan metrik harga/stok tanpa ID pengguna/transaksi berulang.
@@ -661,20 +681,21 @@ export function inferDatasetFamily(
       categoryCount >= 1 &&
       (currencyCount >= 1 || numericCount >= 1) &&
       !hasRepeatingActorId &&
+      !hasPersonCol &&
       !columnProfiles.some((p) =>
         /(user|cust|pelanggan|member|action|behavior|play|order|tx|transaction|transaksi)/i.test(p.columnName)
       ))
   ) {
-    supportingFactors.push('Memuat nama barang/item deskriptif.');
-    supportingFactors.push('Memuat pengelompokan kategori produk dan metrik numerik.');
+    supportingFactors.push('Ada nama barang atau layanan.');
+    supportingFactors.push('Ada kategori beserta harga atau ukurannya.');
 
     return {
       family: 'PRODUCT_CATALOG',
       label: 'Katalog Produk / Inventaris',
       description:
-        'Dataset memuat daftar katalog barang, layanan, atau inventaris yang terbagi dalam kategori dan spesifikasi terukur.',
-      confidence: hasHeader ? 'HIGH' : 'MEDIUM',
-      confidenceLabel: hasHeader ? 'Tinggi' : 'Sedang',
+        'Daftar barang atau layanan beserta kategori dan ukurannya.',
+      confidence: hasHeader && hasProductCol ? 'HIGH' : 'MEDIUM',
+      confidenceLabel: hasHeader && hasProductCol ? 'Tinggi' : 'Sedang',
       supportingFactors,
       caveats,
     };
@@ -690,19 +711,19 @@ export function inferDatasetFamily(
   if (
     highUniqueId &&
     hasHeader &&
-    (hasCustomerCol || (nameLabelCount >= 1 && categoryCount >= 1)) &&
+    (hasCustomerCol || hasPersonCol || (nameLabelCount >= 1 && categoryCount >= 1)) &&
     rowCount <= highUniqueId.evidence.uniqueCount * 1.5 &&
     !hasRepeatingActorId &&
     !columnProfiles.some((p) => /(action|behavior|play|aktivitas|tindakan)/i.test(p.columnName))
   ) {
-    supportingFactors.push(`Kolom "${highUniqueId.columnName}" memiliki tingkat keunikan tinggi per baris.`);
-    supportingFactors.push('Struktur baris merepresentasikan data profil satu entitas per record.');
+    supportingFactors.push(`Kolom "${highUniqueId.columnName}" hampir selalu berbeda di setiap baris.`);
+    supportingFactors.push(hasPersonCol ? 'Ada data diri, seperti usia atau jenis kelamin.' : 'Setiap baris menggambarkan satu orang atau satu entitas.');
 
     return {
       family: 'CUSTOMER_RECORDS',
-      label: 'Data Profil Pelanggan / Entitas',
+      label: 'Data Profil Orang / Pelanggan',
       description:
-        'Dataset memuat daftar direktori entitas unik (seperti pengguna, anggota, atau pelanggan) beserta atribut individunya.',
+        'Daftar orang atau pelanggan beserta datanya masing-masing.',
       confidence: hasHeader ? 'HIGH' : 'MEDIUM',
       confidenceLabel: hasHeader ? 'Tinggi' : 'Sedang',
       supportingFactors,
@@ -711,14 +732,14 @@ export function inferDatasetFamily(
   }
 
   // 7. GENERAL TABULAR DATASET (Fallback Netral & Jujur)
-  supportingFactors.push(`Memuat ${numericCount} variabel numerik dan ${categoryCount + nameLabelCount} variabel teks/kategori.`);
-  supportingFactors.push('Distribusi kolom tidak menunjukkan tanda khas spesifik log event atau transaksi tunggal.');
+  supportingFactors.push(`Ada ${numericCount} kolom angka dan ${categoryCount + nameLabelCount} kolom teks atau kategori.`);
+  supportingFactors.push('Tidak ada ciri khas transaksi, katalog, atau riwayat aktivitas.');
 
   return {
     family: 'GENERAL_TABULAR',
     label: 'Dataset Tabular Umum',
     description:
-      'Dataset tabel relasional standar yang memuat kombinasi atribut numerik dan kategorikal terstruktur.',
+      'Tabel dengan campuran kolom angka dan kategori.',
     confidence: 'MEDIUM',
     confidenceLabel: 'Sedang',
     supportingFactors,
@@ -746,8 +767,8 @@ export function generateDatasetFindings(
       id: `finding-constant-${c.columnId}`,
       category: 'VARIATION',
       severity: 'WARNING',
-      title: `Kolom Tanpa Variasi: ${c.columnName}`,
-      description: `Kolom "${c.columnName}" bernilai identik ("${String(valSample ?? '')}") pada 100% dari ${rowCount.toLocaleString('id-ID')} baris observasi. Kolom ini tidak memiliki variansi diskriminatif.`,
+      title: `${c.columnName} isinya sama semua`,
+      description: `Kolom "${c.columnName}" selalu bernilai "${String(valSample ?? '')}" di seluruh ${rowCount.toLocaleString('id-ID')} baris, jadi tidak membantu membedakan data.`,
       targetColumns: [c.columnName],
       numericalEvidence: {
         metricName: 'Kardinalitas Unik',
@@ -765,13 +786,13 @@ export function generateDatasetFindings(
       id: `finding-missing-${c.columnId}`,
       category: 'QUALITY',
       severity: pct >= 50 ? 'CRITICAL' : 'WARNING',
-      title: `Tingkat Nilai Kosong Tinggi: ${c.columnName}`,
-      description: `Kolom "${c.columnName}" memiliki ${pct.toFixed(1)}% nilai kosong (${c.evidence.nullCount.toLocaleString('id-ID')} dari ${rowCount.toLocaleString('id-ID')} baris). Pertimbangkan imputasi atau drop baris sebelum analisis mendalam.`,
+      title: `${c.columnName} banyak yang kosong`,
+      description: `Kolom "${c.columnName}" memiliki ${formatPercent(pct)} nilai kosong (${c.evidence.nullCount.toLocaleString('id-ID')} dari ${rowCount.toLocaleString('id-ID')} baris). Isi nilainya atau hapus barisnya sebelum menarik kesimpulan.`,
       targetColumns: [c.columnName],
       numericalEvidence: {
         metricName: 'Persentase Missing',
         value: pct,
-        formattedValue: `${pct.toFixed(1)}% (${c.evidence.nullCount.toLocaleString('id-ID')} baris kosong)`,
+        formattedValue: `${formatPercent(pct)} (${c.evidence.nullCount.toLocaleString('id-ID')} baris kosong)`,
       },
     });
   }
@@ -809,13 +830,13 @@ export function generateDatasetFindings(
         id: `finding-imbalance-${c.columnId}`,
         category: 'DISTRIBUTION',
         severity: 'INFO',
-        title: `Distribusi Kategori Sangat Timpang: ${c.columnName}`,
-        description: `Kategori "${topVal}" mendominasi ${(topRatio * 100).toFixed(1)}% dari seluruh observasi valid (${topCount.toLocaleString('id-ID')} dari ${validN.toLocaleString('id-ID')} baris).`,
+        title: `${c.columnName} didominasi satu nilai`,
+        description: `"${topVal}" muncul di ${formatPercent(topRatio * 100)} baris yang terisi (${topCount.toLocaleString('id-ID')} dari ${validN.toLocaleString('id-ID')} baris).`,
         targetColumns: [c.columnName],
         numericalEvidence: {
           metricName: 'Dominasi Kategori Teratas',
           value: topRatio * 100,
-          formattedValue: `"${topVal}" mencakup ${(topRatio * 100).toFixed(1)}%`,
+          formattedValue: `"${topVal}" mencakup ${formatPercent(topRatio * 100)}`,
         },
       });
     }
@@ -829,8 +850,8 @@ export function generateDatasetFindings(
       id: `finding-identifier-${idCol.columnId}`,
       category: 'STRUCTURE',
       severity: 'INFO',
-      title: `Kolom Kunci / Identifier: ${idCol.columnName}`,
-      description: `Kolom "${idCol.columnName}" memuat ${idCol.evidence.uniqueCount.toLocaleString('id-ID')} kode pengenal unik yang dapat digunakan untuk pelacakan entitas atau pengelompokan grup.`,
+      title: `${idCol.columnName} adalah kode pengenal`,
+      description: `Kolom "${idCol.columnName}" memuat ${idCol.evidence.uniqueCount.toLocaleString('id-ID')} kode berbeda. Pakai untuk melacak atau mengelompokkan baris, bukan untuk dihitung rata-ratanya.`,
       targetColumns: [idCol.columnName],
       numericalEvidence: {
         metricName: 'Kardinalitas ID',
@@ -854,7 +875,12 @@ export function generateAnalysisRecommendations(
   const recommendations: AnalysisRecommendation[] = [];
 
   const categoryCols = columnProfiles.filter((p) => p.role === 'CATEGORY');
-  const numericCols = columnProfiles.filter((p) => p.role === 'NUMERIC_METRIC' || p.role === 'CURRENCY' || p.role === 'DURATION' || p.role === 'PERCENTAGE');
+  // Suggest money first, and a total before a unit price: that is the question people ask of a sales table.
+  const metricRank = (p: SemanticColumnProfile) =>
+    p.role !== 'CURRENCY' ? 2 : /total|revenue|pendapatan|omzet|omset|penjualan|sales/i.test(p.columnName) ? 0 : 1;
+  const numericCols = columnProfiles
+    .filter((p) => p.role === 'NUMERIC_METRIC' || p.role === 'CURRENCY' || p.role === 'DURATION' || p.role === 'PERCENTAGE')
+    .sort((a, b) => metricRank(a) - metricRank(b));
   const dateTimeCols = columnProfiles.filter((p) => p.role === 'DATE_TIME');
   const highMissingCols = columnProfiles.filter((p) => p.evidence.nullRatio > 0.1);
   const constantCols = columnProfiles.filter((p) => p.role === 'CONSTANT');
@@ -866,9 +892,9 @@ export function generateAnalysisRecommendations(
     recommendations.push({
       id: 'rec-bar-agg',
       type: 'CHART',
-      title: `Bandingkan ${num.columnName} Berdasarkan ${cat.columnName}`,
-      questionAnswered: `Bagaimana total atau rata-rata nilai "${num.columnName}" tersebar di antara kelompok "${cat.columnName}"?`,
-      rationale: `Kombinasi kategori diskrit "${cat.columnName}" dan variabel terukur "${num.columnName}" sangat cocok dibandingkan dengan Bar Chart agregasi MEAN atau SUM.`,
+      title: `Bandingkan ${num.columnName} per ${cat.columnName}`,
+      questionAnswered: `${cat.columnName} mana yang rata-rata ${num.columnName}-nya paling tinggi?`,
+      rationale: `Grafik batang cocok untuk membandingkan satu angka antar kelompok.`,
       targetColumns: [cat.columnName, num.columnName],
       targetRoute: '/visualisasi',
       chartType: 'BAR',
@@ -884,9 +910,9 @@ export function generateAnalysisRecommendations(
     recommendations.push({
       id: 'rec-bar-count',
       type: 'CHART',
-      title: `Distribusi Frekuensi Kategori ${cat.columnName}`,
-      questionAnswered: `Kategori apa yang paling banyak dan paling sedikit muncul dalam kolom "${cat.columnName}"?`,
-      rationale: `Bar Chart frekuensi menampilkan kardinalitas dan ranking proporsi setiap grup secara visual.`,
+      title: `Hitung baris per ${cat.columnName}`,
+      questionAnswered: `${cat.columnName} mana yang paling sering dan paling jarang muncul?`,
+      rationale: `Grafik batang menampilkan peringkat setiap kelompok.`,
       targetColumns: [cat.columnName],
       targetRoute: '/visualisasi',
       chartType: 'BAR',
@@ -904,9 +930,9 @@ export function generateAnalysisRecommendations(
     recommendations.push({
       id: 'rec-histogram',
       type: 'CHART',
-      title: `Analisis Sebaran Distribusi ${num.columnName}`,
-      questionAnswered: `Apakah sebaran nilai "${num.columnName}" simetris (normal), menjulur (skewed), atau terdapat konsentrasi pada rentang tertentu?`,
-      rationale: `Histogram 10-20 bins membantu mengidentifikasi modus data, nilai ekstrim, dan dispersi observasi numerik.`,
+      title: `Lihat sebaran ${num.columnName}`,
+      questionAnswered: `Di rentang berapa ${num.columnName} paling sering muncul, dan adakah nilai yang jauh dari biasanya?`,
+      rationale: `Histogram memperlihatkan nilai yang umum dan yang menyimpang.`,
       targetColumns: [num.columnName],
       targetRoute: '/visualisasi',
       chartType: 'HISTOGRAM',
@@ -925,9 +951,9 @@ export function generateAnalysisRecommendations(
     recommendations.push({
       id: 'rec-scatter',
       type: 'CHART',
-      title: `Eksplorasi Korelasi: ${num1.columnName} vs ${num2.columnName}`,
-      questionAnswered: `Apakah terdapat pola hubungan linier, pengelompokan klaster, atau korelasi antara "${num1.columnName}" dan "${num2.columnName}"?`,
-      rationale: `Diagram pencar (Scatter Plot) menempatkan dua variabel numerik berdampingan untuk mendeteksi kecenderungan kovarians.`,
+      title: `Hubungan ${num1.columnName} dan ${num2.columnName}`,
+      questionAnswered: `Apakah ${num2.columnName} ikut naik saat ${num1.columnName} naik?`,
+      rationale: `Grafik sebar menempatkan dua angka berdampingan sehingga polanya terlihat.`,
       targetColumns: [num1.columnName, num2.columnName],
       targetRoute: '/visualisasi',
       chartType: 'SCATTER',
@@ -946,9 +972,9 @@ export function generateAnalysisRecommendations(
     recommendations.push({
       id: 'rec-line-time',
       type: 'CHART',
-      title: `Tren Temporal ${num.columnName} Sepanjang Waktu`,
-      questionAnswered: `Bagaimana dinamika fluktuasi nilai "${num.columnName}" seiring berjalannya waktu?`,
-      rationale: `Line Chart menghubungkan titik observasi kronologis untuk mengungkap siklus musiman atau tren jangka panjang.`,
+      title: `Tren ${num.columnName} dari waktu ke waktu`,
+      questionAnswered: `Kapan ${num.columnName} naik dan kapan turun?`,
+      rationale: `Grafik garis memperlihatkan pola musiman dan arah jangka panjang.`,
       targetColumns: [dt.columnName, num.columnName],
       targetRoute: '/visualisasi',
       chartType: 'LINE',
@@ -965,9 +991,9 @@ export function generateAnalysisRecommendations(
     recommendations.push({
       id: 'rec-stats-summary',
       type: 'ANALYSIS',
-      title: 'Pemeriksaan Statistik Deskriptif Terpadu',
-      questionAnswered: 'Berapa nilai pusat (Mean, Median), penyebaran (Std Dev, IQR), dan persentil kuartil untuk seluruh metrik numerik?',
-      rationale: 'Modul Analisis menghitung 13 metrik numerik dengan koreksi Bessel dan kuartil Type-7 secara deterministik.',
+      title: 'Baca statistik setiap kolom angka',
+      questionAnswered: 'Berapa rata-rata, median, dan rentang wajar setiap kolom angka?',
+      rationale: 'Halaman Analisis menghitung 13 ukuran untuk setiap kolom angka.',
       targetColumns: numericCols.map((c) => c.columnName).slice(0, 4),
       targetRoute: '/analisis',
     });
@@ -979,9 +1005,9 @@ export function generateAnalysisRecommendations(
     recommendations.push({
       id: 'rec-cleaning-action',
       type: 'CLEANING',
-      title: 'Optimalisasi Dataset di Studio Pembersihan',
-      questionAnswered: 'Bagaimana cara menangani nilai kosong atau menghapus kolom tanpa variasi agar dataset siap diproses?',
-      rationale: 'Studio Pembersihan menyediakan operasi non-destruktif untuk imputasi missing values, drop duplicates, atau drop column konstan.',
+      title: 'Rapikan kolom yang bermasalah',
+      questionAnswered: `Isi atau hapus nilai kosong dan kolom yang isinya sama semua: ${affected.join(', ')}.`,
+      rationale: 'Setiap langkah pembersihan bisa dibatalkan.',
       targetColumns: affected,
       targetRoute: '/pembersihan',
     });

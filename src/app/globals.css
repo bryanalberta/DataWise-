@@ -4,41 +4,90 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* DataWise design tokens: neutral greys plus one cobalt accent.
+   Layout language follows Studio Admin (MIT, arhamkhnz/next-shadcn-admin-dashboard).
+
+   Two palettes are remapped so existing utility classes carry the theme:
+     slate -> neutral grey     teal -> cobalt (brand accent)
+   In dark mode the same variables are re-assigned with the scale inverted, so
+   `text-slate-900` stays "strongest text" and `bg-slate-50` stays "faintest fill".
+   slate-400 is held at 4.5:1 or better because it is used for text. */
+@theme {
+  --color-slate-50: #fafafa;
+  --color-slate-100: #f5f5f5;
+  --color-slate-200: #e5e5e5;
+  --color-slate-300: #d4d4d4;
+  --color-slate-400: #707070;
+  --color-slate-500: #636363;
+  --color-slate-600: #525252;
+  --color-slate-700: #404040;
+  --color-slate-800: #262626;
+  --color-slate-900: #171717;
+  --color-slate-950: #0a0a0a;
+
+  --color-teal-50: #f0f4ff;
+  --color-teal-100: #e0e8ff;
+  --color-teal-200: #c5d2ff;
+  --color-teal-300: #9db2ff;
+  --color-teal-400: #708bfb;
+  --color-teal-500: #4668ee;
+  --color-teal-600: #2b50d8;
+  --color-teal-700: #2443b8;
+  --color-teal-800: #203a96;
+  --color-teal-900: #1e3478;
+  --color-teal-950: #131f49;
+
+  --shadow-2xs: 0 1px 1px rgb(0 0 0 / 0.03);
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.05);
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-md: 0 6px 16px -4px rgb(0 0 0 / 0.1), 0 2px 4px rgb(0 0 0 / 0.04);
+  --shadow-lg: 0 12px 32px -8px rgb(0 0 0 / 0.16), 0 2px 8px rgb(0 0 0 / 0.05);
+  --shadow-xl: 0 24px 56px -16px rgb(0 0 0 / 0.28);
+
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-rise: rise 0.45s var(--ease-out-quint) both;
+
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+
 @theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-heading: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --color-brand: var(--brand);
+  --color-brand-strong: var(--brand-strong);
+  --color-brand-soft: var(--brand-soft);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
-  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  --font-heading: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
-  --color-ring: var(--ring);
-  --color-input: var(--input);
-  --color-border: var(--border);
-  --color-destructive: var(--destructive);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -49,94 +98,166 @@
 }
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #171717;
   --card: #ffffff;
-  --card-foreground: #0f172a;
+  --card-foreground: #171717;
   --popover: #ffffff;
-  --popover-foreground: #0f172a;
-  --primary: #0f766e;
-  --primary-foreground: #ffffff;
-  --secondary: #f1f5f9;
-  --secondary-foreground: #0f172a;
-  --muted: #f8fafc;
-  --muted-foreground: #64748b;
-  --accent: #f0fdfa;
-  --accent-foreground: #0f766e;
-  --destructive: #e11d48;
-  --destructive-foreground: #ffffff;
-  --warning: #d97706;
-  --warning-foreground: #ffffff;
-  --success: #059669;
-  --success-foreground: #ffffff;
-  --border: #e2e8f0;
-  --input: #e2e8f0;
-  --ring: #0f766e;
+  --popover-foreground: #171717;
+  --brand: #2b50d8;
+  --brand-strong: #2443b8;
+  --brand-soft: #4668ee;
+  --primary: #171717;
+  --primary-foreground: #fafafa;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #171717;
+  --muted: #f5f5f5;
+  --muted-foreground: #636363;
+  --accent: #f5f5f5;
+  --accent-foreground: #171717;
+  --destructive: #c72e35;
+  --border: #e5e5e5;
+  --input: #dcdcdc;
+  --ring: #2b50d8;
   --radius: 0.625rem;
-  --chart-1: #0f766e;
-  --chart-2: #0284c7;
-  --chart-3: #d97706;
-  --chart-4: #059669;
-  --chart-5: #64748b;
-  --sidebar: #ffffff;
-  --sidebar-foreground: #0f172a;
-  --sidebar-primary: #0f766e;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f0fdfa;
-  --sidebar-accent-foreground: #0f766e;
-  --sidebar-border: #e2e8f0;
-  --sidebar-ring: #0f766e;
+  /* Categorical chart slots, checked for colour-vision deficiency on both surfaces */
+  --chart-1: #2b50d8;
+  --chart-2: #d97706;
+  --chart-3: #0891b2;
+  --chart-4: #e11d48;
+  --chart-5: #8a8a8a;
+  --chart-grid: #ededed;
+  --chart-tick: #636363;
+  --chart-muted: #d4d4d4;
+  --sidebar: #fafafa;
+  --sidebar-foreground: #404040;
+  --sidebar-accent: #efefef;
+  --sidebar-accent-foreground: #171717;
+  --sidebar-border: #e9e9e9;
 }
 
 .dark {
-  --background: #090d16;
-  --foreground: #f8fafc;
-  --card: #0f172a;
-  --card-foreground: #f8fafc;
-  --popover: #0f172a;
-  --popover-foreground: #f8fafc;
-  --primary: #0f766e;
-  --primary-foreground: #ffffff;
-  --secondary: #1e293b;
-  --secondary-foreground: #f8fafc;
-  --muted: #1e293b;
-  --muted-foreground: #94a3b8;
-  --accent: #134e4a;
-  --accent-foreground: #5eead4;
-  --destructive: #f43f5e;
-  --destructive-foreground: #ffffff;
-  --warning: #f59e0b;
-  --warning-foreground: #0f172a;
-  --success: #10b981;
-  --success-foreground: #ffffff;
-  --border: #1e293b;
-  --input: #1e293b;
-  --ring: #14b8a6;
-  --chart-1: #14b8a6;
-  --chart-2: #38bdf8;
-  --chart-3: #fbbf24;
-  --chart-4: #34d399;
-  --chart-5: #94a3b8;
-  --sidebar: #0b1120;
-  --sidebar-foreground: #f8fafc;
-  --sidebar-primary: #0f766e;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #134e4a;
-  --sidebar-accent-foreground: #5eead4;
-  --sidebar-border: #1e293b;
-  --sidebar-ring: #14b8a6;
+  color-scheme: dark;
+  --background: #0a0a0a;
+  --foreground: #fafafa;
+  --card: #171717;
+  --card-foreground: #fafafa;
+  --popover: #1c1c1c;
+  --popover-foreground: #fafafa;
+  --brand: #8aa2ff;
+  --brand-strong: #b5c5ff;
+  --brand-soft: #9db2ff;
+  --primary: #f0f0f0;
+  --primary-foreground: #171717;
+  --secondary: #262626;
+  --secondary-foreground: #fafafa;
+  --muted: #262626;
+  --muted-foreground: #a3a3a3;
+  --accent: #262626;
+  --accent-foreground: #fafafa;
+  --destructive: #c93a40;
+  --border: #2a2a2a;
+  --input: #383838;
+  --ring: #8aa2ff;
+  --chart-1: #6d89f7;
+  --chart-2: #c98a1b;
+  --chart-3: #1593ab;
+  --chart-4: #e0567a;
+  --chart-5: #8a8a8a;
+  --chart-grid: #262626;
+  --chart-tick: #a3a3a3;
+  --chart-muted: #454545;
+  --sidebar: #111111;
+  --sidebar-foreground: #c8c8c8;
+  --sidebar-accent: #232323;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #232323;
+
+  --color-slate-50: #1c1c1c;
+  --color-slate-100: #242424;
+  --color-slate-200: #2e2e2e;
+  --color-slate-300: #474747;
+  --color-slate-400: #9a9a9a;
+  --color-slate-500: #a3a3a3;
+  --color-slate-600: #bdbdbd;
+  --color-slate-700: #d4d4d4;
+  --color-slate-800: #e5e5e5;
+  --color-slate-900: #fafafa;
+  --color-slate-950: #ffffff;
+
+  --color-teal-50: #181f38;
+  --color-teal-100: #1f2a4f;
+  --color-teal-200: #2f3f78;
+  --color-teal-300: #4159ad;
+  --color-teal-400: #5674ee;
+  --color-teal-500: #6d89f7;
+  --color-teal-600: #8aa2ff;
+  --color-teal-700: #9db2ff;
+  --color-teal-800: #b5c5ff;
+  --color-teal-900: #d0dbff;
+  --color-teal-950: #e8eeff;
+
+  --color-amber-50: #2a1f0c;
+  --color-amber-100: #38290f;
+  --color-amber-200: #553d14;
+  --color-amber-300: #7a5718;
+  --color-amber-600: #f0b13d;
+  --color-amber-700: #f5c261;
+  --color-amber-800: #f8d186;
+  --color-amber-900: #fbe0ab;
+  --color-amber-950: #fdefd3;
+
+  --color-rose-50: #2e1518;
+  --color-rose-100: #3d1b1f;
+  --color-rose-200: #5c262d;
+  --color-rose-300: #85343e;
+  --color-rose-600: #fb7185;
+  --color-rose-700: #fd96a4;
+  --color-rose-800: #fdb4bf;
+  --color-rose-900: #fecdd3;
+
+  --color-emerald-50: #0f2319;
+  --color-emerald-100: #143020;
+  --color-emerald-200: #1d4a32;
+  --color-emerald-300: #276a47;
+  --color-emerald-600: #34d399;
+  --color-emerald-700: #5ee0ad;
+  --color-emerald-800: #8aebc6;
+  --color-emerald-900: #b5f4dd;
+
+  --color-sky-50: #0e2230;
+  --color-sky-100: #132d40;
+  --color-sky-200: #1c4460;
+  --color-sky-300: #27618a;
+  --color-sky-600: #38bdf8;
+  --color-sky-700: #67cdfa;
+  --color-sky-800: #94dcfc;
+  --color-sky-900: #bdeafd;
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
-  html, body {
-    font-family: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    @apply bg-background text-foreground antialiased selection:bg-teal-100 selection:text-teal-900;
+  html,
+  body {
+    @apply bg-background text-foreground font-sans antialiased selection:bg-teal-200 selection:text-slate-900;
   }
-  button, input, optgroup, select, textarea {
+  button,
+  input,
+  optgroup,
+  select,
+  textarea {
     font-family: inherit;
+  }
+  input[type='checkbox'],
+  input[type='radio'],
+  input[type='range'] {
+    accent-color: var(--brand);
+  }
+  :focus-visible {
+    outline-color: var(--brand);
   }
 }
 
@@ -144,49 +265,46 @@
   .tabular-data {
     @apply font-mono tabular-nums;
   }
-  .stat-value {
-    font-variant-numeric: tabular-nums;
-    font-feature-settings: "tnum" 1;
+  .text-balance {
+    text-wrap: balance;
   }
-  .surface-card {
-    @apply bg-white border border-slate-200/80 rounded-2xl shadow-xs;
-  }
-  .surface-card-subtle {
-    @apply bg-slate-50/70 border border-slate-200/60 rounded-xl;
-  }
-  .surface-panel {
-    @apply bg-slate-50/70 border border-slate-200/60 rounded-xl;
-  }
-  .surface-interactive {
-    @apply bg-white border border-slate-200/80 rounded-2xl shadow-xs hover:border-slate-300 hover:shadow-sm transition-all;
-  }
-  .badge-brand {
-    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-50 text-[#0F766E] border border-teal-200/80;
-  }
-  .input-select {
-    @apply bg-white border border-slate-200 text-slate-800 text-xs sm:text-sm rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#0F766E]/40 focus:border-[#0F766E] transition-all;
+  .text-pretty {
+    text-wrap: pretty;
   }
 }
 
-/* Slim custom scrollbar for data tables and side panels */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 10px;
+  height: 10px;
 }
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: var(--color-slate-300);
   border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  border: 3px solid transparent;
+  background-clip: padding-box;
 }
 
+/* Tab rows: the cut-off tab already shows there is more to scroll to. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after {
+  *,
+  ::before,
+  ::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

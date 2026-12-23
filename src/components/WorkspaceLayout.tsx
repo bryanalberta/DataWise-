@@ -1,74 +1,130 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { AppSidebar } from './AppSidebar';
+import { usePathname } from 'next/navigation';
+import { AppSidebar, NAV_ITEMS } from './AppSidebar';
+import { CommandPalette } from './workspace/CommandPalette';
+import { ThemeToggle } from './workspace/ThemeToggle';
 import { useDatasetStore } from '@/store/dataset-store';
-import { Database, ShieldCheck, Laptop } from 'lucide-react';
+import { FileSpreadsheet, Menu, PanelLeft, Search } from 'lucide-react';
+
+const COLLAPSE_KEY = 'datawise.sidebar.collapsed';
 
 export interface WorkspaceLayoutProps {
   children: React.ReactNode;
 }
 
 export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
-  const { activeDataset } = useDatasetStore();
+  const { activeDataset, setCommandPaletteOpen } = useDatasetStore();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const pathname = usePathname() || '/';
+
+  useEffect(() => {
+    try {
+      // Read after mount so the static HTML and first client render match.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (window.localStorage.getItem(COLLAPSE_KEY) === '1') setCollapsed(true);
+    } catch {
+      /* storage unavailable: keep default */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileNavOpen]);
+
+  // Pages share one scroll position; without this a new page can open halfway down.
+  useEffect(() => {
+    // Braces matter: newer browsers return a promise here, which React would take for a cleanup function.
+    window.scrollTo(0, 0);
+  }, [pathname]);
+
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      window.localStorage.setItem(COLLAPSE_KEY, next ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+  };
+
+  // The dataset lives only in memory, so leaving the tab loses it. Let the browser ask first.
+  const hasDataset = Boolean(activeDataset);
+  useEffect(() => {
+    if (!hasDataset) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasDataset]);
+
+  const current =
+    NAV_ITEMS.find((item) => (item.href === '/' ? pathname === '/' : pathname.startsWith(item.href))) ?? NAV_ITEMS[0];
+
+  const iconButton =
+    'flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-accent hover:text-slate-900 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40';
 
   return (
-    <div className="flex min-h-screen bg-slate-50/70 font-sans text-slate-900">
-      {/* Sidebar Navigasi Bersama */}
-      <AppSidebar />
+    <div className="flex min-h-screen bg-background text-foreground">
+      <AppSidebar collapsed={collapsed} mobileOpen={mobileNavOpen} onMobileOpenChange={setMobileNavOpen} />
 
-      {/* Main Workspace Area */}
       <div className="flex flex-1 flex-col min-w-0">
-        {/* Sticky Header */}
-        <header className="sticky top-0 z-20 h-16 shrink-0 flex items-center justify-between border-b border-slate-200/80 bg-white/95 backdrop-blur-md px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="text-xs text-slate-400 font-medium hidden md:inline truncate">
-              Studio Analisis Dataset Browser
-            </span>
+        <header className="sticky top-0 z-30 h-14 shrink-0 flex items-center gap-2 border-b border-border bg-background/90 backdrop-blur-md px-3 sm:px-4 lg:px-6">
+          <button type="button" onClick={() => setMobileNavOpen(true)} className={`lg:hidden ${iconButton}`} aria-label="Buka navigasi">
+            <Menu className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            className={`max-lg:hidden -ml-2 ${iconButton}`}
+            aria-label={collapsed ? 'Lebarkan sidebar' : 'Ciutkan sidebar'}
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
+          <span className="hidden lg:block h-4 border-l border-border mr-1" aria-hidden="true" />
+          <span className="text-sm font-medium truncate lg:hidden">{current.label}</span>
 
-            {/* Active Dataset Pill di Header jika ada dataset aktif */}
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            className="flex h-9 items-center gap-2 rounded-lg px-2.5 text-sm text-slate-500 hover:bg-accent hover:text-slate-800 transition-colors max-lg:ml-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+            aria-label="Buka palet perintah (Ctrl K)"
+          >
+            <Search className="h-4 w-4" />
+            <span className="hidden lg:inline">Cari halaman atau tindakan</span>
+            <kbd className="hidden lg:inline rounded border border-border bg-muted px-1.5 text-xs font-sans text-slate-500">Ctrl K</kbd>
+          </button>
+
+          <div className="lg:ml-auto flex items-center gap-1 min-w-0">
             {activeDataset && (
               <Link
                 href="/dataset"
-                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-teal-50 border border-teal-200/80 text-xs font-semibold text-[#0F766E] hover:bg-teal-100/70 hover:border-teal-300 transition-all shadow-2xs group"
-                title="Buka Data Explorer untuk dataset aktif ini"
+                className="hidden sm:flex h-9 items-center gap-2 rounded-lg px-2.5 text-sm hover:bg-accent transition-colors min-w-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+                title="Buka tabel dataset ini"
               >
-                <Database className="h-3.5 w-3.5 shrink-0 text-[#0F766E]" />
-                <span className="font-mono max-w-[170px] sm:max-w-[240px] truncate text-slate-800">
-                  {activeDataset.name}
-                </span>
-                <span className="text-teal-300">·</span>
-                <span className="font-mono tabular-nums text-teal-800">
-                  {new Intl.NumberFormat('id-ID').format(activeDataset.rowCount)} baris
-                </span>
+                <FileSpreadsheet className="h-4 w-4 text-brand shrink-0" strokeWidth={1.8} />
+                <span className="max-w-[220px] truncate font-medium">{activeDataset.name}</span>
               </Link>
             )}
-          </div>
-
-          <div className="flex items-center gap-3 ml-auto shrink-0">
-            {/* Privacy Guarantee Pill */}
-            <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50/80 border border-emerald-200/60 text-[11px] font-semibold text-emerald-800">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-              <span>Privat &amp; Zero-Server</span>
-            </div>
-
-            <div className="flex items-center gap-2 text-xs font-medium text-slate-600 pl-3 border-l border-slate-200">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-600 border border-slate-200/80 shadow-2xs">
-                <Laptop className="h-3.5 w-3.5 text-slate-600" />
-              </div>
-              <span className="hidden sm:inline font-medium text-slate-700">Ruang Kerja Lokal</span>
-            </div>
+            <ThemeToggle />
           </div>
         </header>
 
-        {/* Workspace Body Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">
-          <div className="max-w-[1400px] mx-auto w-full space-y-6">
-            {children}
-          </div>
+        <main className="flex-1 min-w-0 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          <div className="max-w-[1440px] mx-auto w-full">{children}</div>
         </main>
       </div>
+
+      <CommandPalette />
     </div>
   );
 }

@@ -280,12 +280,49 @@ export type FilterOperator =
   | 'gte'
   | 'lte'
   | 'isEmpty'
-  | 'isNotEmpty';
+  | 'isNotEmpty'
+  | 'in'
+  | 'between';
 
 export interface ColumnFilter {
   readonly columnId: string;
   readonly operator: FilterOperator;
   readonly value: string;
+  /**
+   * 'in': accepted values, where '' stands for missing cells.
+   * 'between': [min, max], both inclusive; '' leaves that side open. Dates are 'YYYY-MM-DD'.
+   */
+  readonly values?: readonly string[];
+}
+
+export interface FacetValue {
+  readonly value: string;
+  readonly count: number;
+}
+
+/** What the filter rail needs to know about one column, given all filters on the other columns. */
+export interface ColumnFacet {
+  readonly columnId: string;
+  readonly values: readonly FacetValue[];
+  readonly uniqueCount: number;
+  readonly missing: number;
+  /** Numeric columns only, over the whole dataset. */
+  readonly min?: number;
+  readonly max?: number;
+}
+
+export interface GridDistributionBin {
+  /** Inclusive range, ready to be used as a 'between' filter. */
+  readonly from: string;
+  readonly to: string;
+  readonly label: string;
+  readonly count: number;
+}
+
+export interface GridDistribution {
+  readonly columnId: string;
+  readonly kind: 'time' | 'number';
+  readonly bins: readonly GridDistributionBin[];
 }
 
 export interface GridSortConfig {
@@ -299,6 +336,10 @@ export interface WorkerQueryDataPayload {
   readonly limit: number;
   readonly sort?: GridSortConfig;
   readonly searchQuery?: string;
+  /** Columns to summarise for the filter rail. */
+  readonly facetColumns?: readonly string[];
+  /** Column to plot above the table. */
+  readonly distributionColumn?: string;
   readonly filters?: readonly ColumnFilter[];
   readonly columnTypes?: Record<string, DataType>;
 }
@@ -334,6 +375,10 @@ export interface LineChartConfig {
   readonly yColumn: string; // Kolom numerik
   readonly xColumn?: string; // Optional: index baris jika kosong
   readonly maxPoints?: number; // Default: 2000 untuk visual sampling
+  /** Groups rows by calendar period. Needs a date X column; without it rows keep their original order. */
+  readonly timeBucket?: 'auto' | import('../lib/date-utils').TimeBucket;
+  /** How values inside one period are combined. Default: MEAN. */
+  readonly aggregation?: 'SUM' | 'MEAN' | 'COUNT';
 }
 
 export interface ScatterPlotConfig {
@@ -402,6 +447,9 @@ export interface LineChartResult {
   readonly isSampled: boolean;
   readonly validCount: number;
   readonly missingCount: number;
+  /** Present when rows were grouped by period. */
+  readonly timeBucket?: import('../lib/date-utils').TimeBucket;
+  readonly aggregation?: 'SUM' | 'MEAN' | 'COUNT';
 }
 
 export interface ScatterPlotPoint {
@@ -589,6 +637,8 @@ export interface QueryDataResult {
   readonly matchedRows: number;
   readonly offset: number;
   readonly limit: number;
+  readonly facets?: readonly ColumnFacet[];
+  readonly distribution?: GridDistribution;
 }
 
 export interface WorkerQueryDataSuccessResponse {

@@ -1,6 +1,16 @@
-import { DataType, ColumnFilter, GridSortConfig, QueryDataResult } from '../types';
+import {
+  DataType,
+  ColumnFacet,
+  ColumnFilter,
+  GridDistribution,
+  GridDistributionBin,
+  GridSortConfig,
+  QueryDataResult,
+} from '../types';
 import { isNativeMissing, isDirtyWhitespace } from './data-quality';
 import { parseNumericValue } from './descriptive-stats';
+import { DateParser, bucketStart, createDateParser, formatBucket, nextBucket, parseDate, pickBucket, toIsoDay } from './date-utils';
+import { formatCompact } from './format';
 
 export interface QueryDataGridOptions {
   datasetId: string;
@@ -11,6 +21,8 @@ export interface QueryDataGridOptions {
   filters?: readonly ColumnFilter[];
   columnTypes?: Record<string, DataType>;
   treatWhitespaceAsMissing?: boolean;
+  facetColumns?: readonly string[];
+  distributionColumn?: string;
 }
 
 export interface IndexedRow extends Record<string, unknown> {
@@ -57,7 +69,8 @@ export function matchesColumnFilter(
   val: unknown,
   filter: ColumnFilter,
   columnType: DataType = 'Text',
-  treatWhitespaceAsMissing = true
+  treatWhitespaceAsMissing = true,
+  parseDateCell: DateParser = parseDate
 ): boolean {
   const missing = isMissingValue(val, treatWhitespaceAsMissing);
 
@@ -67,6 +80,10 @@ export function matchesColumnFilter(
   }
   if (filter.operator === 'isNotEmpty') {
     return !missing;
+  }
+
+  if (filter.operator === 'in') {
+    return (filter.values ?? []).includes(missing ? '' : String(val).trim());
   }
 
   // Jika nilai missing dan operator bukan isEmpty/isNotEmpty, baris tidak lolos filter
@@ -164,9 +181,144 @@ export function matchesColumnFilter(
       return String(val).localeCompare(filterValTrimmed) <= 0;
     }
 
+    case 'between': {
+      const [min = '', max = ''] = filter.values ?? [];
+      if (columnType === 'DateTime') {
+        const time = parseDateCell(val);
+        if (time === null) return false;
+        const day = toIsoDay(time); // ISO days compare correctly as text
+        return (min === '' || day >= min) && (max === '' || day <= max);
+      }
+      const num = parseNumericValue(val);
+      if (num === null) return false;
+      const lo = min === '' ? null : parseNumericValue(min);
+      const hi = max === '' ? null : parseNumericValue(max);
+      return (lo === null || num >= lo) && (hi === null || num <= hi);
+    }
+
     default:
       return true;
   }
+}
+
+const MAX_FACET_VALUES = 50;
+const DISTRIBUTION_BINS = 40;
+
+/**
+ * Ringkasan untuk panel filter. Setiap kolom dihitung dengan semua filter KECUALI
+ * filter miliknya sendiri, sehingga pilihan lain di kolom itu tetap terlihat.
+ */
+function summarizeFacet(
+  rows: readonly Record<string, unknown>[],
+  allRows: readonly Record<string, unknown>[],
+  columnId: string,
+  type: DataType,
+  treatWhitespaceAsMissing: boolean
+): ColumnFacet {
+  const counts = new Map<string, number>();
+  // Every value of the column is listed, so an option that drops to 0 does not vanish.
+  for (const row of allRows) {
+    const val = row[columnId];
+    if (!isMissingValue(val, treatWhitespaceAsMissing)) counts.set(String(val).trim(), 0);
+  }
+  let missing = 0;
+  for (const row of rows) {
+    const val = row[columnId];
+    if (isMissingValue(val, treatWhitespaceAsMissing)) {
+      missing++;
+      continue;
+    }
+    const key = String(val).trim();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  let min: number | undefined;
+  let max: number | undefined;
+  if (type === 'Numeric') {
+    for (const key of counts.keys()) {
+      const n = parseNumericValue(key);
+      if (n === null) continue;
+      if (min === undefined || n < min) min = n;
+      if (max === undefined || n > max) max = n;
+    }
+  }
+
+  const values =
+    type === 'Numeric' || type === 'DateTime'
+      ? []
+      : Array.from(counts, ([value, count]) => ({ value, count }))
+          .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value))
+          .slice(0, MAX_FACET_VALUES);
+
+  return { columnId, values, uniqueCount: counts.size, missing, min, max };
+}
+
+function buildDistribution(
+  rows: readonly Record<string, unknown>[],
+  allRows: readonly Record<string, unknown>[],
+  columnId: string,
+  type: DataType,
+  parseDateCell: DateParser
+): GridDistribution | undefined {
+  const isTime = type === 'DateTime';
+  const read = (row: Record<string, unknown>) =>
+    isTime ? parseDateCell(row[columnId]) : isMissingValue(row[columnId]) ? null : parseNumericValue(row[columnId]);
+
+  // The axis spans the whole dataset, so bars stay put while filters change.
+  let min = Infinity;
+  let max = -Infinity;
+  for (const row of allRows) {
+    const v = read(row);
+    if (v === null) continue;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  if (min === Infinity || min === max) return undefined;
+
+  if (isTime) {
+    const bucket = pickBucket(min, max);
+    const counts = new Map<number, number>();
+    for (const row of rows) {
+      const v = read(row);
+      if (v === null) continue;
+      const key = bucketStart(v, bucket);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const bins: GridDistributionBin[] = [];
+    const last = bucketStart(max, bucket);
+    for (let s = bucketStart(min, bucket); s <= last; s = nextBucket(s, bucket)) {
+      bins.push({
+        from: toIsoDay(s),
+        to: toIsoDay(nextBucket(s, bucket) - 1),
+        label: formatBucket(s, bucket),
+        count: counts.get(s) ?? 0,
+      });
+    }
+    return { columnId, kind: 'time', bins };
+  }
+
+  // Whole numbers get whole-number bins, otherwise a 1..10 column would draw as a comb.
+  const integers = allRows.every((row) => {
+    const v = read(row);
+    return v === null || Number.isInteger(v);
+  });
+  const width = integers ? Math.max(1, Math.ceil((max - min + 1) / DISTRIBUTION_BINS)) : (max - min) / DISTRIBUTION_BINS;
+  const binCount = integers ? Math.ceil((max - min + 1) / width) : DISTRIBUTION_BINS;
+  const counts = new Array<number>(binCount).fill(0);
+  for (const row of rows) {
+    const v = read(row);
+    if (v !== null) counts[Math.min(binCount - 1, Math.floor((v - min) / width))]++;
+  }
+  return {
+    columnId,
+    kind: 'number',
+    bins: counts.map((count, i) => {
+      const from = min + i * width;
+      const to = integers ? from + width - 1 : i === binCount - 1 ? max : from + width;
+      const label = from === to ? formatCompact(from) : `${formatCompact(from)} – ${formatCompact(to)}`;
+      return { from: String(from), to: String(to), label, count };
+    }),
+  };
 }
 
 /**
@@ -254,7 +406,56 @@ export function queryDataGrid(
     filters = [],
     columnTypes = {},
     treatWhitespaceAsMissing = true,
+    facetColumns,
+    distributionColumn,
   } = options;
+
+  // Date order (d/m/y or m/d/y) is a property of the column, so it is detected once per query.
+  const dateParsers = new Map<string, DateParser>();
+  const dateParserFor = (columnId: string): DateParser => {
+    let parser = dateParsers.get(columnId);
+    if (!parser) {
+      parser = createDateParser(rawData.map((row) => row[columnId]));
+      dateParsers.set(columnId, parser);
+    }
+    return parser;
+  };
+  const passes = (row: Record<string, unknown>, filter: ColumnFilter): boolean => {
+    const type = columnTypes[filter.columnId] || 'Text';
+    return matchesColumnFilter(
+      row[filter.columnId],
+      filter,
+      type,
+      treatWhitespaceAsMissing,
+      type === 'DateTime' && filter.operator === 'between' ? dateParserFor(filter.columnId) : undefined
+    );
+  };
+
+  let summary: Pick<QueryDataResult, 'facets' | 'distribution'> = {};
+  if (facetColumns || distributionColumn) {
+    const searched =
+      searchQuery.trim() === ''
+        ? rawData
+        : rawData.filter((row) => matchesGlobalSearch(row, searchQuery, treatWhitespaceAsMissing));
+    const rowsWithout = (columnId: string) => {
+      const others = filters.filter((f) => f.columnId !== columnId);
+      return others.length === 0 ? searched : searched.filter((row) => others.every((f) => passes(row, f)));
+    };
+    summary = {
+      facets: facetColumns?.map((id) =>
+        summarizeFacet(rowsWithout(id), rawData, id, columnTypes[id] || 'Text', treatWhitespaceAsMissing)
+      ),
+      distribution: distributionColumn
+        ? buildDistribution(
+            rowsWithout(distributionColumn),
+            rawData,
+            distributionColumn,
+            columnTypes[distributionColumn] || 'Text',
+            dateParserFor(distributionColumn)
+          )
+        : undefined,
+    };
+  }
 
   const totalRows = rawData.length;
   const hasSearch = searchQuery.trim().length > 0;
@@ -281,6 +482,7 @@ export function queryDataGrid(
       matchedRows: totalRows,
       offset: boundedOffset,
       limit,
+      ...summary,
     };
   }
 
@@ -297,16 +499,7 @@ export function queryDataGrid(
 
     // Column Filters (AND logic)
     if (hasFilters) {
-      let passedAll = true;
-      for (const filter of filters) {
-        const val = row[filter.columnId];
-        const type = columnTypes[filter.columnId] || 'Text';
-        if (!matchesColumnFilter(val, filter, type, treatWhitespaceAsMissing)) {
-          passedAll = false;
-          break;
-        }
-      }
-      if (!passedAll) continue;
+      if (!filters.every((filter) => passes(row, filter))) continue;
     }
 
     filtered.push({
@@ -334,5 +527,6 @@ export function queryDataGrid(
     matchedRows,
     offset: boundedOffset,
     limit,
+    ...summary,
   };
 }

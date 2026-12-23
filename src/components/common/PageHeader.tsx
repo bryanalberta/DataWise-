@@ -4,48 +4,30 @@ export interface PageHeaderProps {
   title: string;
   description?: string;
   badge?: React.ReactNode;
+  /** Kept for API compatibility; the header is typographic and does not draw an icon tile. */
   icon?: React.ReactNode;
   actions?: React.ReactNode;
   breadcrumbs?: Array<{ label: string; href?: string }>;
+  /** Small facts shown under the description. The dataset name already lives in the top bar. */
+  meta?: React.ReactNode;
   className?: string;
 }
 
-export function PageHeader({
-  title,
-  description,
-  badge,
-  icon,
-  actions,
-  className = '',
-}: PageHeaderProps) {
+export function PageHeader({ title, description, badge, actions, meta, className = '' }: PageHeaderProps) {
   return (
-    <div
-      className={`bg-white border border-slate-200/80 rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 ${className}`}
-    >
-      <div className="flex items-start gap-3.5 min-w-0">
-        {icon && (
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-[#0F766E] border border-teal-100/70 shadow-2xs mt-0.5">
-            {icon}
-          </div>
-        )}
-        <div className="min-w-0">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight truncate">{title}</h1>
-            {badge && <div className="shrink-0">{badge}</div>}
-          </div>
-          {description && (
-            <p className="text-xs sm:text-sm text-slate-500 mt-1 leading-relaxed max-w-2xl">
-              {description}
-            </p>
-          )}
+    <header className={`flex flex-col gap-4 md:flex-row md:items-end md:justify-between animate-rise ${className}`}>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h1 className="text-[26px] sm:text-[30px] leading-tight font-normal tracking-[-0.03em] text-slate-900 text-balance">
+            {title}
+          </h1>
+          {badge && <div className="shrink-0">{badge}</div>}
         </div>
+        {description && <p className="mt-1 text-sm leading-relaxed text-slate-500 max-w-[72ch] text-pretty">{description}</p>}
+        {meta && <div className="mt-3 flex flex-wrap items-center gap-2">{meta}</div>}
       </div>
 
-      {actions && (
-        <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-auto">
-          {actions}
-        </div>
-      )}
-    </div>
+      {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
+    </header>
   );
 }
