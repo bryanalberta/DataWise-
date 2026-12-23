@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { ColumnSchema } from '../types';
+import { isInternationalNumber, isRegionalNumber } from './type-inference';
 
 export interface CsvSerializeOptions {
   readonly delimiter?: ',' | ';' | '\t';
@@ -109,9 +110,71 @@ export function sanitizeSheetName(name: string, fallback: string = 'Data Aktif')
   return truncated.length > 0 ? truncated : fallback;
 }
 
+/** Batas digit yang ditampilkan Excel. Bilangan bulat yang lebih panjang tampil dengan digit akhir 0. */
+const EXCEL_MAX_DIGITS = 15;
+
+/** Notasi ilmiah baku seperti 1.5e-7. Kode seperti 12E5 sengaja tidak cocok. */
+const SCIENTIFIC_REGEX = /^-?\d(\.\d+)?e[+-]\d+$/i;
+
+/** Digit bermakna tanpa tanda, titik, eksponen, serta nol di kedua ujung. */
+function significantDigits(s: string): string {
+  return s.replace(/e.*$/i, '').replace(/[-.]/g, '').replace(/^0+|0+$/g, '');
+}
+
+/** Mengonversi teks angka bertitik desimal, atau null jika ada nol di depan atau presisi yang hilang. */
+function toLosslessNumber(s: string): number | null {
+  if (/^-?0\d/.test(s)) return null;
+  const num = Number(s);
+  if (!Number.isFinite(num)) return null;
+
+  const isInteger = /^-?\d+$/.test(s);
+  if (isInteger && s.replace('-', '').length > EXCEL_MAX_DIGITS) return null;
+  return significantDigits(s) === significantDigits(num.toExponential()) ? num : null;
+}
+
+/** Membaca satu string menurut konvensi internasional (1,234.56) dan regional (1.234,56). */
+function readNumber(raw: string): { intl: number | null; regional: number | null } {
+  const s = raw.trim();
+  return {
+    intl: isInternationalNumber(s) || SCIENTIFIC_REGEX.test(s) ? toLosslessNumber(s.replace(/,/g, '')) : null,
+    regional: isRegionalNumber(s) ? toLosslessNumber(s.replace(/\./g, '').replace(',', '.')) : null,
+  };
+}
+
+/**
+ * Membuat pengonversi string ke angka untuk satu kolom Numeric.
+ * Bentuk seperti "1.500" bisa berarti 1500 atau 1,5, jadi artinya diputuskan dari nilai lain
+ * di kolom yang sama. Tanpa bukti yang jelas hasilnya null dan sel tetap berupa teks.
+ */
+function createNumberConverter(
+  data: readonly Record<string, unknown>[],
+  column: ColumnSchema
+): (raw: string) => number | null {
+  let hasIntl = false;
+  let hasRegional = column.profile?.regionalFormat === 'Decimal Comma';
+
+  for (const row of data) {
+    const val = row[column.name];
+    if (typeof val !== 'string') continue;
+    const { intl, regional } = readNumber(val);
+    if (intl !== null && regional === null) hasIntl = true;
+    if (regional !== null && intl === null) hasRegional = true;
+    if (hasIntl && hasRegional) break;
+  }
+
+  return (raw) => {
+    const { intl, regional } = readNumber(raw);
+    if (intl === null || regional === null) return intl ?? regional;
+    if (intl === regional) return intl;
+    if (hasIntl === hasRegional) return null;
+    return hasIntl ? intl : regional;
+  };
+}
+
 /**
  * Menserialisasi dataset tabular menjadi workbook Excel (.xlsx) valid menggunakan SheetJS.
  * - Memastikan tipe data string, angka, dan boolean terjaga presisi.
+ * - String pada kolom Numeric ditulis sebagai angka jika konversinya tidak menghilangkan informasi.
  * - String dengan leading zeros (misal "0123") dipertahankan sebagai tipe text ('s').
  * - Dataset kosong tetap mempertahankan baris header.
  */
@@ -129,6 +192,10 @@ export function serializeToXlsx(
     }
     return { key: col.name, name: col.name };
   });
+
+  const converters = columns.map((col) =>
+    typeof col !== 'string' && col.type === 'Numeric' ? createNumberConverter(data, col) : null
+  );
 
   const ws: XLSX.WorkSheet = {};
   const totalCols = colDefs.length;
@@ -161,8 +228,9 @@ export function serializeToXlsx(
       } else if (val instanceof Date) {
         ws[cellAddress] = { t: 'd', v: val };
       } else {
-        // String (termasuk "0123" atau teks dengan leading zeros)
-        ws[cellAddress] = { t: 's', v: String(val) };
+        const text = String(val);
+        const num = converters[c]?.(text) ?? null;
+        ws[cellAddress] = num !== null ? { t: 'n', v: num } : { t: 's', v: text };
       }
     }
   }
